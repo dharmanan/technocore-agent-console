@@ -1,0 +1,1193 @@
+.flopShell {
+  width: calc(100% - 40px);
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 32px 0 48px;
+  color: var(--text, #edf7f5);
+}
+
+.flopHeader,
+.flopHeaderActions,
+.flopFilters,
+.flopSourceInfo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.flopHeader {
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.flopHeader h1 {
+  margin: 12px 0 6px;
+  font-size: clamp(25px, 4vw, 36px);
+  letter-spacing: -1px;
+}
+
+.flopHeader h1 span,
+.flopBack,
+.flopVerified {
+  color: var(--accent, #56f0c7);
+}
+
+.flopShell p,
+.flopShell small {
+  color: var(--muted, #7f9297);
+}
+
+.flopBack {
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.flopPanel {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line, #1d292e);
+  background: var(--panel, #0d1215);
+}
+
+.flopPanel h2 {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.flopPanel p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.flopNetworkGrid,
+.flopStats,
+.flopModules {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.flopNetworkGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.flopStats,
+.flopModules {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.flopMetric {
+  font-size: 32px;
+  font-weight: 600;
+  margin-top: 8px;
+  color: var(--accent, #56f0c7);
+  font-variant-numeric: tabular-nums;
+}
+
+.flopFacts {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.flopFacts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid var(--line, #1d292e);
+  padding-bottom: 8px;
+}
+
+.flopFacts span {
+  color: var(--muted, #7f9297);
+}
+
+.flopFacts strong {
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-weight: 500;
+}
+
+.flopNotice {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  color: var(--warn, #ffca66);
+  border: 1px solid var(--line, #1d292e);
+  font-size: 13px;
+}
+
+.flopShell button,
+.flopShell input,
+.flopShell select {
+  background: var(--bg, #080b0d);
+  color: var(--text, #edf7f5);
+  border: 1px solid var(--line, #1d292e);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.flopShell button {
+  cursor: pointer;
+}
+
+.flopShell button[aria-pressed="true"] {
+  color: var(--accent, #56f0c7);
+  border-color: var(--accent, #56f0c7);
+}
+
+.flopShell button:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+
+.flopTestnet {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--accent, #56f0c7);
+}
+
+.flopMarket {
+  margin-bottom: 16px;
+}
+
+.flopSourceInfo {
+  font-size: 12px;
+  color: var(--muted, #7f9297);
+  margin: 16px 0;
+}
+
+.flopWarning {
+  color: var(--warn, #ffca66);
+}
+
+.flopFilters {
+  margin: 16px 0;
+  font-size: 12px;
+}
+
+.flopFilters input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.flopTableWrap {
+  overflow: auto;
+  max-height: 650px;
+}
+
+.flopTable {
+  width: 100%;
+  min-width: 890px;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.flopTable th {
+  position: sticky;
+  top: 0;
+  background: var(--panel, #0d1215);
+  color: var(--muted, #7f9297);
+  font-weight: 500;
+}
+
+.flopTable th,
+.flopTable td {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line, #1d292e);
+}
+
+.flopTable td small {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.flopTable td strong {
+  font-family: monospace;
+  font-weight: 500;
+}
+
+.flopEmpty {
+  padding: 32px;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .flopShell {
+    width: calc(100% - 24px);
+    padding-top: 20px;
+  }
+
+  .flopNetworkGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .flopStats,
+  .flopModules {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .flopPanel {
+    padding: 14px;
+  }
+}
+
+.flopOfferDetails {
+  margin-top: 6px;
+  color: var(--muted, #7f9297);
+  font-size: 11px;
+}
+
+.flopOfferDetails summary {
+  cursor: pointer;
+  color: var(--accent, #56f0c7);
+}
+
+.flopOfferDetails small {
+  white-space: nowrap;
+}
+
+.flopNetworkGrid {
+  align-items: start;
+}
+
+.flopShell .flopAddress {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--text, #edf7f5);
+  font-family: monospace;
+  font-size: 12px;
+  text-align: left;
+}
+
+.flopShell .flopAddress:hover {
+  color: var(--accent, #56f0c7);
+}
+
+.flopNetworkGrid .flopPanel {
+  padding: 16px;
+}
+
+.flopFacts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 18px;
+  font-size: 12px;
+}
+
+.flopFacts > div {
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding-bottom: 8px;
+}
+
+.flopFacts strong {
+  text-align: left;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flopStatus-online,
+.flopStatus-available {
+  color: var(--accent, #56f0c7);
+}
+
+.flopStatus-rate_limited {
+  color: var(--warn, #ffca66);
+}
+
+.flopStatus-unavailable {
+  color: var(--danger, #ff7272);
+}
+
+.flopFeePanel {
+  margin-bottom: 18px;
+}
+
+.flopFeeHeading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.flopFeeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.flopFeeForm,
+.flopFeeResults {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.flopFeeGrid h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.flopFeeForm label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted, #7f9297);
+}
+
+.flopFeeForm input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg, #080b0d);
+  border: 1px solid var(--line, #1d292e);
+  border-radius: 5px;
+  padding: 11px;
+  color: var(--text, #edf7f5);
+  font: inherit;
+  font-family: monospace;
+}
+
+.flopFeeForm input:focus {
+  outline: 1px solid var(--accent, #56f0c7);
+}
+
+.flopFeeForm .flopCalculate {
+  padding: 11px;
+  background: var(--accent, #56f0c7);
+  color: #080b0d;
+  border: 0;
+  border-radius: 5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.flopCalculate:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+.flopFeeValue {
+  font-family: monospace;
+  font-size: clamp(18px, 3vw, 26px);
+  color: var(--accent, #56f0c7);
+  overflow-wrap: anywhere;
+}
+
+.flopFeeLine {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line, #1d292e);
+  font-size: 12px;
+}
+
+.flopFeeLine span,
+.flopFeeGrid small {
+  color: var(--muted, #7f9297);
+}
+
+.flopFeeGrid .flopReserveHeading {
+  margin-top: 12px;
+}
+
+.flopShell .flopModules {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 760px) {
+  .flopFeeGrid,
+  .flopShell .flopModules {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+.flopWalletPanel {
+  margin-bottom: 18px;
+}
+
+.flopWallet {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.flopWalletHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.flopWalletModes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.flopWallet button {
+  padding: 11px 14px;
+  border: 1px solid var(--line, #1d292e);
+  border-radius: 5px;
+  background: var(--bg, #080b0d);
+  color: var(--text, #edf7f5);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.flopWallet button.active,
+.flopWallet button:hover:not(:disabled) {
+  border-color: var(--accent, #56f0c7);
+  color: var(--accent, #56f0c7);
+}
+
+.flopWallet button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+.flopWallet .flopCalculate {
+  background: var(--accent, #56f0c7);
+  color: #080b0d;
+}
+
+.flopWallet .flopCalculate:hover:not(:disabled) {
+  color: #080b0d;
+}
+
+.flopWallet select {
+  background: var(--bg, #080b0d);
+  border: 1px solid var(--line, #1d292e);
+  color: var(--text, #edf7f5);
+  padding: 10px;
+  border-radius: 5px;
+}
+
+.flopWalletAccount {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--line, #1d292e);
+  padding: 18px;
+}
+
+.flopWalletBalance {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flopWalletBalance strong {
+  font-size: 28px;
+  color: var(--accent, #56f0c7);
+  font-family: monospace;
+}
+
+.flopWalletAddress {
+  font-family: monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.flopWallet small {
+  color: var(--muted, #7f9297);
+  font-size: 11px;
+}
+
+.flopWalletActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.flopRecoveryNotice {
+  border: 1px solid var(--warn, #ffca66);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.flopRecoveryWords {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.flopRecoveryWords span {
+  background: var(--bg, #080b0d);
+  padding: 9px;
+  font-family: monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.flopBackupConfirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.flopWalletTools {
+  margin-top: 16px;
+}
+
+.flopWalletTools > summary {
+  cursor: pointer;
+  color: var(--accent, #56f0c7);
+  font-size: 13px;
+  padding: 12px;
+  border: 1px solid var(--line, #1d292e);
+}
+
+.flopWalletTools .flopFeePanel {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.flopShell .flopSessionModules {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 760px) {
+  .flopWalletModes,
+  .flopRecoveryWords {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .flopShell .flopSessionModules {
+    grid-template-columns: 1fr;
+  }
+}
+
+.flopWallet .flopBackupConfirm {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.flopWallet .flopBackupConfirm input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: #56f0c7;
+}
+
+
+.flopRevealedKey {
+  background: var(--bg, #080b0d);
+  border: 1px solid var(--warn, #ffca66);
+  padding: 14px;
+  font-family: monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--text, #edf7f5);
+}
+
+
+.flopBalanceFacts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 10px 0;
+}
+
+.flopBalanceFacts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line, #1d292e);
+}
+
+.flopBalanceFacts span {
+  font-size: 12px;
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .flopBalanceFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+
+.flopFaucetBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  margin: 16px 0;
+  background: #0d1215;
+  border: 1px solid #1d292e;
+  border-radius: 8px;
+}
+
+.flopFaucetBox h3 {
+  margin: 0;
+  font-size: 14px;
+  color: #edf7f5;
+}
+
+.flopFaucetBox small {
+  color: #7f9297;
+  line-height: 1.6;
+}
+
+.flopFaucetBox label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: #7f9297;
+}
+
+.flopFaucetBox input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #1d292e;
+  border-radius: 6px;
+  background: #080b0d;
+  color: #edf7f5;
+}
+
+.flopFaucetFacts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #1d292e;
+  border-radius: 6px;
+}
+
+.flopFaucetFacts strong {
+  color: #ffca66;
+  font-size: 13px;
+}
+
+.flopFaucetHash {
+  overflow-wrap: anywhere;
+  font-family: monospace;
+}
+
+.flopFaucetBox a {
+  color: #56f0c7;
+}
+
+.flopFaucetBox .flopFaucetError {
+  color: #ff7272;
+}
+
+
+.flopFaucetBox .flopFaucetPrimary {
+  background: #56f0c7;
+  border-color: #56f0c7;
+  color: #080b0d;
+  font-weight: 600;
+}
+
+.flopFaucetBox .flopFaucetPrimary:hover:not(:disabled) {
+  background: #8bffd8;
+  border-color: #8bffd8;
+}
+
+.flopFaucetBox .flopFaucetPrimary:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+
+.flopFaucetBox .flopFaucetNotice {
+  color: #ffca66;
+  line-height: 1.6;
+}
+
+
+.flopFaucetBox .flopFaucetTracking {
+  color: #56f0c7;
+  line-height: 1.6;
+}
+
+
+.flopFaucetHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.flopFaucetHeading h3 {
+  margin: 0;
+}
+
+.flopRpcIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 7px 11px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.flopRpcDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.flopRpcIndicator.success {
+  color: #56f0c7;
+}
+
+.flopRpcIndicator.warning {
+  color: #ffca66;
+}
+
+.flopRpcIndicator.danger {
+  color: #ff7272;
+}
+
+
+.flopInventoryNotice {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
+  margin: 14px 0;
+  border: 1px solid rgba(255, 202, 102, 0.32);
+  background: rgba(255, 202, 102, 0.045);
+  color: #ffca66;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.flopInventoryNotice small {
+  color: #b7a47d;
+}
+
+
+.flopExpiryValid,
+.flopExpiryWarning {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.flopExpiryValid {
+  color: #56f0c7;
+}
+
+.flopExpiryWarning {
+  color: #ffca66;
+}
+
+
+.flopInlineInferenceRow td {
+  padding: 14px !important;
+}
+
+.flopInlineInference {
+  padding: 20px;
+  border: 1px solid rgba(77, 225, 191, 0.3);
+  background: rgba(77, 225, 191, 0.035);
+}
+
+.flopInlineHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.flopInlineHeader h3 {
+  margin: 0;
+}
+
+.flopQuoteGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.flopQuoteItem {
+  border: 1px solid rgba(130, 170, 165, 0.15);
+  padding: 12px;
+}
+
+.flopQuoteItem strong {
+  display: block;
+  margin-top: 6px;
+}
+
+.flopQuoteNotice {
+  margin-top: 14px;
+  color: #e5bd72;
+  font-size: 12px;
+}
+
+
+.flopQuoteFeedback {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  margin: 16px 0 8px;
+  border: 1px solid rgba(77, 225, 191, 0.25);
+  background: rgba(77, 225, 191, 0.04);
+}
+
+.flopQuoteFeedback small {
+  display: block;
+  margin-top: 6px;
+}
+
+.flopQuoteSpinner {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  border: 3px solid rgba(77, 225, 191, 0.18);
+  border-top-color: #4de1bf;
+  border-radius: 50%;
+  animation: flopQuoteSpin 0.8s linear infinite;
+}
+
+@keyframes flopQuoteSpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flopQuoteSpinner {
+    animation-duration: 3s;
+  }
+}
+
+
+.flopPromptPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(130, 170, 165, 0.18);
+}
+
+.flopPromptPanel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  padding: 14px;
+  background: #0b1114;
+  color: inherit;
+  border: 1px solid rgba(130, 170, 165, 0.25);
+  font: inherit;
+}
+
+.flopPromptPanel textarea:focus {
+  outline: 1px solid #4de1bf;
+}
+
+.flopPromptMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.flopReviewButton {
+  padding: 13px 18px;
+  border: 1px solid #4de1bf;
+  background: rgba(77, 225, 191, 0.12);
+  color: #4de1bf;
+  cursor: pointer;
+}
+
+.flopReviewButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.flopPaymentReview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border: 1px solid rgba(77, 225, 191, 0.35);
+}
+
+.flopPromptPreview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  padding: 12px;
+  background: #0b1114;
+}
+
+
+.flopTableWrapExpanded {
+  max-height: none;
+  overflow-x: auto;
+}
+
+
+
+/* FLOP stable telemetry layout */
+
+.flopMarketTelemetry {
+  margin: 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.flopTelemetryGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.flopTelemetryItem {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 82px;
+  padding: 12px;
+  border: 1px solid var(--line, #1d292e);
+  background: var(--panel, #0d1215);
+}
+
+.flopTelemetryItem small {
+  display: block;
+  min-height: 2.8em;
+  line-height: 1.4;
+  color: var(--muted, #7f9297);
+  font-size: 11px;
+}
+
+.flopTelemetryItem strong {
+  display: block;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.flopTelemetryMessages {
+  min-height: 64px;
+  padding: 12px 0 0;
+  box-sizing: border-box;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted, #7f9297);
+}
+
+.flopTelemetryMessages > div {
+  min-height: 2em;
+}
+
+.flopTableWrap {
+  scrollbar-gutter: stable;
+}
+
+.flopTableWrap:not(.flopTableWrapExpanded) {
+  height: 650px;
+}
+
+.flopTable {
+  table-layout: fixed;
+  min-width: 1100px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flopTable th:nth-child(1) { width: 18%; }
+.flopTable th:nth-child(2) { width: 15%; }
+.flopTable th:nth-child(3) { width: 22%; }
+.flopTable th:nth-child(4) { width: 9%; }
+.flopTable th:nth-child(5) { width: 7%; }
+.flopTable th:nth-child(6) { width: 7%; }
+.flopTable th:nth-child(7) { width: 13%; }
+.flopTable th:nth-child(8) { width: 9%; }
+
+.flopTable tbody tr {
+  height: 108px;
+}
+
+.flopTable td {
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.flopWalletBalance {
+  font-variant-numeric: tabular-nums;
+}
+
+.flopBalanceFacts > div {
+  min-height: 64px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.flopWalletRetrySlot {
+  display: block;
+  min-height: 20px;
+  line-height: 20px;
+}
+
+@media (max-width: 1100px) {
+  .flopTelemetryGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .flopTelemetryGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .flopTelemetryMessages {
+    min-height: 100px;
+  }
+}
+
+
+
+/* FLOP stable action buttons */
+
+.flopTable th:nth-child(8),
+.flopTable td:nth-child(8) {
+  text-align: center;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.flopTable td:nth-child(8) button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  min-height: 36px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  flex-shrink: 0;
+}
+
+
+
+.flopQuoteEligibility {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 12px;
+}
+
+.flopQuoteEligibility > span {
+  display: block;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: 10px;
+  border: 1px solid var(--line, #1d292e);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .flopQuoteEligibility {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+.flopSimpleCost {
+  border: 1px solid var(--line, #1d292e);
+  padding: 20px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.flopSimpleCostTotal {
+  font-size: 32px;
+  font-weight: 600;
+  margin: 8px 0 20px;
+  line-height: 1.3;
+}
+
+.flopSimpleCostFacts {
+  display: grid;
+  gap: 0;
+}
+
+.flopSimpleCostFacts > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+  border-top: 1px solid var(--line, #1d292e);
+}
+
+.flopSimpleCostFacts strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.flopSimpleCostWarning {
+  color: var(--warn, #ffca66);
+  margin-top: 16px;
+  min-height: 44px;
+  line-height: 1.6;
+}
+
+.flopSimpleCostNote {
+  line-height: 1.6;
+  margin-top: 8px;
+}
+
+.flopAdvancedCosts {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #1d292e);
+}
+
+.flopAdvancedCosts summary {
+  cursor: pointer;
+  color: var(--muted, #7f9297);
+  padding: 8px 0;
+}
