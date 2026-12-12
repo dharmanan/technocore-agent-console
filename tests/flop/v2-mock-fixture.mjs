@@ -250,7 +250,7 @@ export function fixture(t) {
       };
       const session=cc.ChannelSession.fromOpenChannel({chain:{},transport,enclaveKey:enclaveKey.publicKey,agentKey:key,
         measuredRoot:identity.measuredRoot,modelIdentity,basePerTurn:1n,maxUnackedGn:100n},
-        {channelId:bytes(channel),decodePolicyHash:identity.decodePolicyHash,escrow:opts.maxFlop,pricePerGn:1n});
+        {channelId:bytes(channel),decodePolicyHash:identity.decodePolicyHash,escrow:opts.maxFlop,pricePerGn:10n});
       await session.chatTurn({version:'flop.chat-turn.v1',model:opts.model,messages:[{role:'user',content:opts.prompt}],max_tokens:64},
         undefined, async receipt=>opts.onVerified(receipt,session.forceSettlement()));
       return { channelId: bytes(channel), settleTx: tx, settlement: { cooperative: true } };

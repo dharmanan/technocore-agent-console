@@ -275,11 +275,76 @@ export async function reserveRecoveryFee(
     GENESIS, wallet, channel, approvalId
   ].join("|");
 
-  return navigator.locks.request(key, async () => {
+  // Serialize all recovery approvals for the same channel.
+  const channelLock = PREFIX + wallet + "." + channel +
+    ".recovery-lock";
+
+  return navigator.locks.request(channelLock, async () => {
     if (await readRecovery(
       wallet, channel, "prepared", password
     ) === null) {
       throw new Error("PREPARED_RECOVERY_MISSING");
+    }
+
+    // A different approval ID must not bypass an unresolved
+    // reservation for the same exact transaction call.
+    const spendingPrefix = PREFIX + wallet + "." +
+      channel + ".spending.";
+
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const otherKey = window.localStorage.key(i);
+
+      if (
+        !otherKey ||
+        otherKey === key ||
+        !otherKey.startsWith(spendingPrefix)
+      ) continue;
+
+      const otherId = otherKey.slice(spendingPrefix.length);
+
+      if (!/^[0-9a-f]{32,64}$/.test(otherId)) {
+        throw Error("RECOVERY_APPROVAL_INVALID");
+      }
+
+      const raw = window.localStorage.getItem(otherKey);
+
+      if (!raw || raw.length > 2100000) {
+        throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+      }
+
+      const otherAad = [
+        "technocore-recovery-spending/v1",
+        GENESIS, wallet, channel, otherId
+      ].join("|");
+
+      const previousApproval = await decryptRecovery(
+        JSON.parse(raw) as EncryptedRecovery,
+        password,
+        otherAad
+      ) as Record<string, unknown>;
+
+      if (
+        previousApproval.version !== 2 ||
+        previousApproval.wallet !== wallet ||
+        previousApproval.channel !== channel ||
+        previousApproval.approvalId !== otherId ||
+        !Array.isArray(previousApproval.reservations)
+      ) {
+        throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+      }
+
+      for (const reservation of previousApproval.reservations) {
+        if (
+          !reservation ||
+          typeof reservation.callHex !== "string"
+        ) {
+          throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+        }
+
+        if (reservation.callHex === callHex) {
+          throw Error("RECOVERY_PREVIOUS_SUBMISSION_UNRESOLVED");
+        }
+      }
     }
 
     // Every transaction under one approval consumes its shared cap. An
@@ -339,4 +404,329 @@ export async function reserveRecoveryFee(
 
     return key;
   });
+}
+
+
+export async function saveRecoveryOutcome(
+  address: string,
+  channelId: string,
+  approvalId: string,
+  callHex: string,
+  password: string,
+  outcome: {
+    action: "timeout" | "finalize" | "forceSettle";
+    txHash: string;
+    finalized: boolean;
+    fromBlockRaw?: string;
+  }
+): Promise<void> {
+  const wallet = normalize(address);
+  const channel = validateChannel(channelId);
+
+  if (
+    !/^[0-9a-f]{32,64}$/.test(approvalId) ||
+    !/^0x(?:[0-9a-f]{2}){1,100000}$/.test(callHex) ||
+    !/^0x[0-9a-f]{64}$/i.test(outcome.txHash) ||
+    typeof outcome.finalized !== "boolean" ||
+    (outcome.fromBlockRaw !== undefined &&
+      (!/^(0|[1-9][0-9]{0,15})$/.test(outcome.fromBlockRaw) ||
+       !Number.isSafeInteger(Number(outcome.fromBlockRaw)))) ||
+    !["timeout", "finalize", "forceSettle"].includes(outcome.action)
+  ) {
+    throw Error("INVALID_RECOVERY_OUTCOME");
+  }
+
+  if (!navigator.locks) {
+    throw Error("RECOVERY_LOCK_UNAVAILABLE");
+  }
+
+  const prefix = PREFIX + wallet + "." + channel;
+  const key = prefix + ".spending." + approvalId;
+
+  const aad = [
+    "technocore-recovery-spending/v1",
+    GENESIS, wallet, channel, approvalId
+  ].join("|");
+
+  await navigator.locks.request(
+    prefix + ".recovery-lock",
+    async () => {
+      const raw = window.localStorage.getItem(key);
+
+      if (!raw || raw.length > 2100000) {
+        throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+      }
+
+      const record = await decryptRecovery(
+        JSON.parse(raw) as EncryptedRecovery,
+        password,
+        aad
+      ) as Record<string, unknown>;
+
+      if (
+        record.version !== 2 ||
+        record.wallet !== wallet ||
+        record.channel !== channel ||
+        record.approvalId !== approvalId ||
+        !Array.isArray(record.reservations)
+      ) {
+        throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+      }
+
+      const matches = record.reservations.filter(
+        item => item.callHex === callHex
+      );
+
+      if (matches.length !== 1) {
+        throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+      }
+
+      const reservation = matches[0];
+
+      const nextOutcome = {
+        action: outcome.action,
+        txHash: outcome.txHash.toLowerCase(),
+        finalized: outcome.finalized,
+        fromBlockRaw: outcome.fromBlockRaw ??
+          reservation.outcome?.fromBlockRaw ?? null
+      };
+
+      if (reservation.outcome) {
+        const previous = reservation.outcome;
+
+        if (
+          previous.action !== nextOutcome.action ||
+          previous.txHash !== nextOutcome.txHash ||
+          (previous.fromBlockRaw != null &&
+           previous.fromBlockRaw !== nextOutcome.fromBlockRaw) ||
+          typeof previous.finalized !== "boolean"
+        ) {
+          throw Error("RECOVERY_OUTCOME_CONFLICT");
+        }
+
+        // Never downgrade a finalized outcome.
+        if (previous.finalized || !nextOutcome.finalized) {
+          return;
+        }
+      }
+
+      reservation.outcome = nextOutcome;
+
+      const encrypted = await encryptRecovery(
+        record, password, aad
+      );
+
+      const serialized = JSON.stringify(encrypted);
+
+      window.localStorage.setItem(key, serialized);
+
+      if (window.localStorage.getItem(key) !== serialized) {
+        throw Error("RECOVERY_PERSISTENCE_FAILED");
+      }
+
+      const restored = await decryptRecovery(
+        encrypted, password, aad
+      );
+
+      if (JSON.stringify(restored) !== JSON.stringify(record)) {
+        throw Error("RECOVERY_READBACK_FAILED");
+      }
+    }
+  );
+}
+
+
+export async function listRecoverySubmissions(
+  address: string,
+  channelId: string,
+  password: string
+) {
+  const wallet = normalize(address);
+  const channel = validateChannel(channelId);
+
+  const prefix = PREFIX + wallet + "." + channel;
+  const spendingPrefix = prefix + ".spending.";
+
+  if (!navigator.locks) {
+    throw Error("RECOVERY_LOCK_UNAVAILABLE");
+  }
+
+  return navigator.locks.request(
+    prefix + ".recovery-lock",
+    async () => {
+      const submissions: {
+        approvalId: string;
+        callHex: string;
+        feeRaw: string;
+        action: string | null;
+        txHash: string | null;
+        finalized: boolean;
+        fromBlockRaw: string | null;
+      }[] = [];
+
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+
+        if (!key || !key.startsWith(spendingPrefix)) {
+          continue;
+        }
+
+        const approvalId = key.slice(spendingPrefix.length);
+
+        if (!/^[0-9a-f]{32,64}$/.test(approvalId)) {
+          throw Error("RECOVERY_APPROVAL_INVALID");
+        }
+
+        const raw = window.localStorage.getItem(key);
+
+        if (!raw || raw.length > 2100000) {
+          throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+        }
+
+        const aad = [
+          "technocore-recovery-spending/v1",
+          GENESIS, wallet, channel, approvalId
+        ].join("|");
+
+        const record = await decryptRecovery(
+          JSON.parse(raw) as EncryptedRecovery,
+          password,
+          aad
+        ) as Record<string, unknown>;
+
+        if (
+          record.version !== 2 ||
+          record.wallet !== wallet ||
+          record.channel !== channel ||
+          record.approvalId !== approvalId ||
+          !Array.isArray(record.reservations) ||
+          record.reservations.length > 100
+        ) {
+          throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+        }
+
+        for (const item of record.reservations) {
+          if (
+            !item ||
+            typeof item.callHex !== "string" ||
+            !/^0x(?:[0-9a-f]{2}){1,100000}$/.test(item.callHex) ||
+            typeof item.feeRaw !== "string" ||
+            !/^[1-9][0-9]{0,38}$/.test(item.feeRaw) ||
+            BigInt(item.feeRaw) >= (1n << 128n)
+          ) {
+            throw Error("RECOVERY_RESERVATION_UNVERIFIED");
+          }
+
+          const outcome = item.outcome;
+
+          if (
+            outcome &&
+            (
+              !["timeout", "finalize", "forceSettle"].includes(
+                outcome.action
+              ) ||
+              typeof outcome.txHash !== "string" ||
+              !/^0x[0-9a-f]{64}$/.test(outcome.txHash) ||
+              typeof outcome.finalized !== "boolean"
+            )
+          ) {
+            throw Error("RECOVERY_OUTCOME_INVALID");
+          }
+
+          submissions.push({
+            approvalId,
+            callHex: item.callHex,
+            feeRaw: item.feeRaw,
+            action: outcome?.action ?? null,
+            txHash: outcome?.txHash ?? null,
+            finalized: outcome?.finalized === true,
+            fromBlockRaw: outcome?.fromBlockRaw ?? null
+          });
+        }
+
+        if (submissions.length > 1000) {
+          throw Error("RECOVERY_HISTORY_TOO_LARGE");
+        }
+      }
+
+      return submissions;
+    }
+  );
+}
+
+
+export async function reconcileSavedRecovery(
+  api: ApiPromise,
+  address: string,
+  channelId: string,
+  password: string
+) {
+  const { reconcileRecoverySubmission } =
+    await import("./browser-chain");
+
+  const submissions = await listRecoverySubmissions(
+    address, channelId, password
+  );
+
+  const results = [];
+
+  for (const submission of submissions) {
+    if (
+      !submission.txHash ||
+      !submission.action ||
+      !submission.fromBlockRaw
+    ) {
+      results.push({
+        ...submission,
+        chainVerified: false,
+        reason: "submission_metadata_missing"
+      });
+      continue;
+    }
+
+    try {
+      const result = await reconcileRecoverySubmission(
+        api,
+        address,
+        channelId,
+        submission,
+        submission.fromBlockRaw
+      );
+
+      if (result.verified) {
+        await saveRecoveryOutcome(
+          address,
+          channelId,
+          submission.approvalId,
+          submission.callHex,
+          password,
+          {
+            action: submission.action as
+              "timeout" | "finalize" | "forceSettle",
+            txHash: submission.txHash,
+            finalized: true,
+            fromBlockRaw: submission.fromBlockRaw
+          }
+        );
+      }
+
+      results.push({
+        ...submission,
+        finalized: result.verified ||
+          submission.finalized,
+        chainVerified: result.verified,
+        reason: result.verified
+          ? null
+          : result.reason
+      });
+    } catch {
+      results.push({
+        ...submission,
+        chainVerified: false,
+        reason: "reconciliation_unavailable"
+      });
+    }
+  }
+
+  return results;
 }

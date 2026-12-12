@@ -6,6 +6,11 @@ import type { InferenceApproval } from "./inference-approval";
 import type { SignerPayloadJSON } from "@polkadot/types/types";
 import { assertApprovedRequest } from "./request-guard";
 import { readRecovery, saveRecovery } from "./recovery-storage";
+import {
+  withBrowserChain,
+  locateFinalizedSettlement,
+  verifyChannelVoucher
+} from "./browser-chain";
 import { hexToU8a, u8aToHex } from "@polkadot/util";
 import { ready, verifyEnclaveLeaf, verifyReceipt, encodeChatTurnEnvelope, blake2_256, turnEvidenceHash, reconstructLeafVersioned, merkleRootFromPath, decodeTextTurnOutput } from "./browser-sdk-crypto";
 
@@ -175,7 +180,94 @@ export async function runBrowserInferenceSession(input: {
       const previous = await readRecovery(wallet.address, channelId, "terminal", password);
       if (previous === null) await saveRecovery(wallet.address, channelId, "terminal", password, terminal);
       else if (JSON.stringify(previous) !== JSON.stringify(terminal)) throw Error("TERMINAL_RECOVERY_MISMATCH");
-      return state.result as { reply: string; channel: string };
+      // A server-reported settlement is not proof of on-chain payment.
+      // Keep verified inference output even if chain reconciliation fails.
+      let chainVerified = false;
+      let voucherVerified = false;
+      let voucherAmountRaw: string | null = null;
+      let settlementBlock: number | null = null;
+
+      if (
+        typeof state.result.settlementScanFrom === "string" &&
+        /^(0|[1-9][0-9]{0,15})$/.test(
+          state.result.settlementScanFrom
+        )
+      ) {
+        try {
+          const verifiedChannel = channelId;
+          const result = await withBrowserChain(async api => {
+            const location = await locateFinalizedSettlement(
+              api,
+              state.result.settleTx,
+              state.result.settlementScanFrom
+            );
+
+            if (!location.found) return null;
+
+            const voucher = await verifyChannelVoucher(
+              api,
+              wallet.address,
+              verifiedChannel,
+              state.result.settleTx,
+              location.blockNumber
+            );
+
+            return { location, voucher };
+          });
+
+          if (result) {
+            settlementBlock = result.location.blockNumber;
+
+            chainVerified =
+              "chainVerified" in result.voucher &&
+              result.voucher.chainVerified === true;
+
+            if (result.voucher.verified) {
+              const previousVoucher = await readRecovery(
+                wallet.address, channelId, "voucher", password
+              );
+
+              if (previousVoucher === null) {
+                await saveRecovery(
+                  wallet.address,
+                  channelId,
+                  "voucher",
+                  password,
+                  result.voucher
+                );
+              } else {
+                const saved = previousVoucher as Record<string, unknown>;
+
+                if (
+                  saved.channelId !== result.voucher.channelId ||
+                  saved.txHash !== result.voucher.txHash ||
+                  saved.blockNumber !== result.voucher.blockNumber ||
+                  saved.amountRaw !== result.voucher.amountRaw
+                ) {
+                  throw Error("VOUCHER_RECOVERY_MISMATCH");
+                }
+              }
+
+              chainVerified = true;
+              voucherVerified = true;
+              voucherAmountRaw = result.voucher.amountRaw;
+            }
+          }
+        } catch {
+          // Preserve encrypted evidence and fail closed.
+          // History/recovery may reconcile the transaction later.
+        }
+      }
+
+      return {
+        ...state.result,
+        reply: state.result.reply as string,
+        channel: state.result.channel as string,
+        chainVerified,
+        voucherVerified,
+        voucherAmountRaw,
+        settlementBlock
+      };
     }
     if (state.status === "failed") throw Error("SESSION_FAILED");
     if (state.signatureRequest && !signed) {

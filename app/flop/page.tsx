@@ -19,7 +19,12 @@ import { sessionOfferMessage } from "../../lib/flop/inference/browser-sdk-crypto
 import { offerFromRow } from "../../node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js";
 import { hexToU8a, u8aToHex } from "@polkadot/util";
 import { withBrowserChain, quoteChannelRecovery, verifyChannelVoucher } from "../../lib/flop/inference/browser-chain";
-import { inspectRecoveryHistory, readRecovery, saveRecovery } from "../../lib/flop/inference/recovery-storage";
+import {
+  inspectRecoveryHistory,
+  readRecovery,
+  saveRecovery,
+  reconcileSavedRecovery
+} from "../../lib/flop/inference/recovery-storage";
 
 type Data = Record<string, unknown>;
 
@@ -466,6 +471,57 @@ export default function FlopPage() {
   const [recoveryHistory, setRecoveryHistory] = useState<Awaited<ReturnType<typeof inspectRecoveryHistory>>>([]);
   const [recoveryMessage, setRecoveryMessage] = useState("");
   const [voucherBlock, setVoucherBlock] = useState("");
+
+  const [recoverySubmissions, setRecoverySubmissions] =
+    useState<Record<string, Awaited<
+      ReturnType<typeof reconcileSavedRecovery>
+    >>>({});
+
+  async function reconcileChannel(channelId: string) {
+    if (!recoveryPassword || recoveryBusy) return;
+
+    setRecoveryBusy(true);
+    setRecoveryMessage("");
+
+    try {
+      const wallet = loadWallet();
+
+      if (!wallet) throw Error("WALLET_REQUIRED");
+
+      const results = await withBrowserChain(api =>
+        reconcileSavedRecovery(
+          api,
+          wallet.address,
+          channelId,
+          recoveryPassword
+        )
+      );
+
+      setRecoverySubmissions(previous => ({
+        ...previous,
+        [channelId]: results
+      }));
+
+      const verified = results.filter(
+        item => item.chainVerified
+      ).length;
+
+      setRecoveryMessage(
+        lang === "tr"
+          ? `${verified}/${results.length} recovery işlemi zincirde doğrulandı.`
+          : `${verified}/${results.length} recovery transactions verified on-chain.`
+      );
+    } catch {
+      setRecoveryMessage(
+        lang === "tr"
+          ? "Recovery kayıtları doğrulanamadı."
+          : "Recovery records could not be verified."
+      );
+    } finally {
+      setRecoveryPassword("");
+      setRecoveryBusy(false);
+    }
+  }
 
   async function refreshRecoveryHistory() {
     setRecoveryBusy(true);
@@ -2675,6 +2731,46 @@ export default function FlopPage() {
           </label>
           {recoveryMessage && <p role="status">{recoveryMessage}</p>}
           {recoveryHistory.map(item => <div key={item.channelId}>
+            <button
+              type="button"
+              disabled={recoveryBusy || !recoveryPassword}
+              onClick={() => void reconcileChannel(item.channelId)}
+            >
+              {lang === "tr"
+                ? "Recovery işlemlerini doğrula"
+                : "Verify recovery transactions"}
+            </button>
+
+            {recoverySubmissions[item.channelId]?.map(submission => (
+              <div key={`${submission.approvalId}:${submission.callHex}`}>
+                <span>{submission.action ?? "Recovery"}</span>
+                {" · "}
+                <span>
+                  {quoteFlop(submission.feeRaw, true)}
+                </span>
+                {" · "}
+                <span>
+                  {submission.chainVerified
+                    ? (lang === "tr"
+                        ? "Zincirde doğrulandı"
+                        : "Verified on-chain")
+                    : submission.reason === "finalized_failed"
+                      ? (lang === "tr"
+                          ? "Kesinleşmiş başarısız işlem"
+                          : "Finalized failed transaction")
+                      : (lang === "tr"
+                          ? "Doğrulama bekliyor"
+                          : "Verification pending")}
+                </span>
+                {submission.txHash && (
+                  <div>
+                    <code style={{
+                      overflowWrap: "anywhere"
+                    }}>{submission.txHash}</code>
+                  </div>
+                )}
+              </div>
+            ))}
             <code>{item.channelId}</code> · {item.state} · {item.receiptSaved ? (lang === "tr" ? "Receipt kaydedildi" : "Receipt saved") : (lang === "tr" ? "Receipt yok" : "No receipt")}
             {item.settlementReported && <span> · {item.voucherVerified ? (lang === "tr" ? "Voucher doğrulandı" : "Voucher verified") : (lang === "tr" ? "Voucher doğrulanmadı" : "Voucher unverified")}</span>}
             {item.state === "Closed" && item.settleTx && !item.voucherVerified && <button type="button" disabled={recoveryBusy || !recoveryPassword || !voucherBlock} onClick={() => void checkVoucher(item.channelId, item.settleTx!)}>{lang === "tr" ? "Voucher doğrula" : "Verify voucher"}</button>}
