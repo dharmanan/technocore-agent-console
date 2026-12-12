@@ -28,7 +28,7 @@ const approval = {
   precision:1,
   escrowRaw:"800",
   approvedMaxRaw:"900",
-  approvedMultiplierRaw:"1000000000000000000",
+  approvedMultiplierRaw:"50000000000000000000",
   endpoint:"https://miner.example/",
   model:"synthetic-test-model",
   registryModel:"synthetic-registry",
@@ -53,7 +53,8 @@ const request = {
   maxTokens:256,
   maxDurationSeconds:600,
   maxFlop:800n,
-  via:"force",
+  maxFeeMultiplierRaw: 50n * 10n ** 18n,
+  via:"offer",
 };
 
 function clock(t) {
@@ -111,7 +112,7 @@ const rejected = [
   ["16 - reduced escrow",{maxFlop:799n},"REQUEST_ESCROW_MISMATCH"],
   ["17 - string escrow",{maxFlop:"800"},"REQUEST_ESCROW_MISMATCH"],
   ["18 - automatic method",{via:"auto"},"REQUEST_METHOD_MISMATCH"],
-  ["19 - offer method",{via:"offer"},"REQUEST_METHOD_MISMATCH"],
+  ["19 - force method",{via:"force"},"REQUEST_METHOD_MISMATCH"],
   ["20 - changed prompt",{prompt:"Other prompt"},"REQUEST_PROMPT_MISMATCH"],
   ["21 - changed whitespace",{prompt:PROMPT+" "},"REQUEST_PROMPT_MISMATCH"],
   ["22 - empty prompt",{prompt:""},"INVALID_INFERENCE_PROMPT"],

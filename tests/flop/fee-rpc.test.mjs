@@ -32,6 +32,7 @@ function fixture(options = {}) {
       stats.providers++;
 
       return {
+        async connect() {},
         async disconnect() {
           stats.providerDisconnected++;
         },
@@ -220,30 +221,18 @@ test('Future RPC timestamps are rejected', async () => {
   assert.equal(rpc.stats.connections, 0);
 });
 
-test('Concurrent operation is blocked', async () => {
+test('Concurrent operations are serialized', async () => {
   const rpc = fixture();
-
   let release;
-
-  const waiting = new Promise(resolve => {
-    release = resolve;
-  });
-
-  const first = rpc.withFeeApi(
-    network(),
-    async () => waiting
-  );
-
-  try {
-    await assert.rejects(
-      rpc.withFeeApi(network(), async () => true),
-      /RPC operation busy/
-    );
-  } finally {
-    release('completed');
-    await first;
-  }
-
+  const waiting = new Promise(resolve => { release = resolve; });
+  const first = rpc.withFeeApi(network(), async () => waiting);
+  let ran = false;
+  const second = rpc.withFeeApi(network(), async () => { ran = true; return 'second'; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ran, false);
+  release('first');
+  assert.equal(await first, 'first');
+  assert.equal(await second, 'second');
   assert.equal(rpc.stats.connections, 1);
 });
 
@@ -357,6 +346,7 @@ test('Connection timeout disconnects provider', async t => {
 
   const rpc = createFeeRpc({
     createProvider: () => ({
+      async connect() {},
       async disconnect() {
         disconnected++;
       },
@@ -397,6 +387,7 @@ test('Late connection is disconnected after timeout', async t => {
 
   const rpc = createFeeRpc({
     createProvider: () => ({
+      async connect() {},
       async disconnect() {},
     }),
     createApi: () => new Promise(resolve => {

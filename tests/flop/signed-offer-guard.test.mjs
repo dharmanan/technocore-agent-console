@@ -58,7 +58,7 @@ const approval = {
   identityHash:hash("f"),
   escrowRaw:"800",
   approvedMaxRaw:"900",
-  approvedMultiplierRaw:"1000000000000000000",
+  approvedMultiplierRaw:"50000000000000000000",
   endpoint:"https://miner.example/",
   model:"synthetic-test-model",
   registryModel:"synthetic-registry",

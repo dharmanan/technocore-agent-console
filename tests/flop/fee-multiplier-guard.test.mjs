@@ -1,59 +1,31 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-
-import {
-  assertFeeMultiplier as check,
-} from "../../lib/flop/inference/fee-multiplier-guard.ts";
-
-const UNIT = 10n ** 18n;
-const MAX = (1n << 128n) - 1n;
-const raw = n => (BigInt(n) * UNIT).toString();
-
-const base = {
-  currentMultiplierRaw: raw(1),
-  sdkMaximumRaw: raw(50),
-  approvedMaximumRaw: raw(10),
-};
-
-const accepted = [
-  ["01 - valid multiplier", {}, raw(10)],
-  ["02 - user maximum selected", {approvedMaximumRaw:raw(5)}, raw(5)],
-  ["03 - SDK maximum selected", {approvedMaximumRaw:raw(100)}, raw(50)],
-  ["04 - exact user boundary", {currentMultiplierRaw:raw(10)}, raw(10)],
-  ["05 - exact SDK boundary", {currentMultiplierRaw:raw(50),approvedMaximumRaw:raw(100)}, raw(50)],
-  ["06 - dynamic SDK maximum", {sdkMaximumRaw:raw(5000),approvedMaximumRaw:raw(1000)}, raw(1000)],
-  ["07 - equal maximums", {sdkMaximumRaw:raw(10)}, raw(10)],
-  ["08 - fractional multiplier", {currentMultiplierRaw:"1009414387599760170"}, raw(10)],
-];
-
-for (const [name,patch,expected] of accepted) {
-  test(name, () => {
-    const result = check({...base,...patch});
-    assert.equal(result.effectiveMaximumRaw,expected);
-    assert.equal(result.multiplierChecksPassed,true);
-  });
-}
-
-const rejected = [
-  ["09 - user limit exceeded",{currentMultiplierRaw:raw(11)},"FEE_MULTIPLIER_LIMIT_EXCEEDED"],
-  ["10 - SDK limit exceeded",{currentMultiplierRaw:raw(51),approvedMaximumRaw:raw(100)},"FEE_MULTIPLIER_LIMIT_EXCEEDED"],
-  ["11 - one raw unit above limit",{currentMultiplierRaw:(10n*UNIT+1n).toString()},"FEE_MULTIPLIER_LIMIT_EXCEEDED"],
-  ["12 - zero current",{currentMultiplierRaw:"0"},"INVALID_FEE_MULTIPLIER"],
-  ["13 - zero SDK maximum",{sdkMaximumRaw:"0"},"INVALID_FEE_MULTIPLIER"],
-  ["14 - zero approval",{approvedMaximumRaw:"0"},"INVALID_FEE_MULTIPLIER"],
-  ["15 - missing current",{currentMultiplierRaw:undefined},"INVALID_RAW_AMOUNT"],
-  ["16 - missing SDK maximum",{sdkMaximumRaw:undefined},"INVALID_RAW_AMOUNT"],
-  ["17 - missing approval",{approvedMaximumRaw:undefined},"INVALID_RAW_AMOUNT"],
-  ["18 - negative multiplier",{currentMultiplierRaw:"-1"},"INVALID_RAW_AMOUNT"],
-  ["19 - floating point rejected",{currentMultiplierRaw:"1.25"},"INVALID_RAW_AMOUNT"],
-  ["20 - u128 overflow",{currentMultiplierRaw:(MAX+1n).toString()},"AMOUNT_OVERFLOW"],
-];
-
-for (const [name,patch,error] of rejected) {
-  test(name, () => {
-    assert.throws(
-      () => check({...base,...patch}),
-      new RegExp(error)
-    );
-  });
-}
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assertFeeMultiplier, assertApprovedFeeLimit } from '../../lib/flop/inference/fee-multiplier-guard.ts';
+const unit = 10n ** 18n;
+const raw = n => (BigInt(n) * unit).toString();
+const base = { currentMultiplierRaw: raw(1), sdkMaximumRaw: raw(50), approvedMaximumRaw: raw(50) };
+test('default 50x and optional 60x are the only approval limits', () => {
+  assert.equal(assertApprovedFeeLimit(raw(50)), 50n * unit);
+  assert.equal(assertApprovedFeeLimit(raw(60)), 60n * unit);
+  for (const limit of [0, 10, 49, 51, 61, 100]) assert.throws(() => assertApprovedFeeLimit(raw(limit)), /INVALID_APPROVED_FEE_LIMIT/);
+});
+test('both approved and SDK ceilings are enforced', () => {
+  assert.equal(assertFeeMultiplier({...base, currentMultiplierRaw: raw(50)}).effectiveMaximumRaw, raw(50));
+  assert.throws(() => assertFeeMultiplier({...base, currentMultiplierRaw: raw(51)}), /FEE_MULTIPLIER_LIMIT_EXCEEDED/);
+  assert.equal(assertFeeMultiplier({...base, currentMultiplierRaw: raw(60), sdkMaximumRaw: raw(60), approvedMaximumRaw: raw(60)}).effectiveMaximumRaw, raw(60));
+  assert.throws(() => assertFeeMultiplier({...base, currentMultiplierRaw: raw(51), approvedMaximumRaw: raw(60)}), /FEE_MULTIPLIER_LIMIT_EXCEEDED/);
+  assert.throws(() => assertFeeMultiplier({...base, currentMultiplierRaw: (60n * unit + 1n).toString(), sdkMaximumRaw: raw(100), approvedMaximumRaw: raw(60)}), /FEE_MULTIPLIER_LIMIT_EXCEEDED/);
+});
+test('invalid multiplier values fail closed', () => {
+  for (const patch of [{currentMultiplierRaw:'0'}, {sdkMaximumRaw:'0'}]) assert.throws(() => assertFeeMultiplier({...base,...patch}), /INVALID_FEE_MULTIPLIER/);
+  for (const value of [undefined, '-1', '1.25']) assert.throws(() => assertFeeMultiplier({...base,currentMultiplierRaw:value}), /INVALID_RAW_AMOUNT/);
+  assert.throws(() => assertFeeMultiplier({...base,currentMultiplierRaw:(1n << 128n).toString()}), /AMOUNT_OVERFLOW/);
+});
+test('exact 60x limit, fractional current value and smaller SDK ceiling', () => {
+  assert.equal(assertFeeMultiplier({...base, currentMultiplierRaw: '1009414387599760170'}).currentMultiplierRaw, '1009414387599760170');
+  assert.equal(assertFeeMultiplier({...base, sdkMaximumRaw: raw(10)}).effectiveMaximumRaw, raw(10));
+  assert.throws(() => assertFeeMultiplier({...base, currentMultiplierRaw:(50n*unit+1n).toString()}), /FEE_MULTIPLIER_LIMIT_EXCEEDED/);
+  for (const field of ['currentMultiplierRaw','sdkMaximumRaw','approvedMaximumRaw']) {
+    assert.throws(() => assertFeeMultiplier({...base,[field]:undefined}), /INVALID_RAW_AMOUNT/);
+  }
+});

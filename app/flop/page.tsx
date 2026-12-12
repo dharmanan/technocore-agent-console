@@ -13,6 +13,11 @@ import NetworkFees from "./NetworkFees";
 import Wallet from "./Wallet";
 import { loadWallet } from "../../lib/flop/wallet/storage";
 import { evaluateOfferExpiry } from "../../lib/flop/offer-expiry";
+import { runBrowserInferenceSession } from "../../lib/flop/inference/browser-session";
+import { hashInferencePrompt } from "../../lib/flop/inference/request-guard";
+import { sessionOfferMessage } from "../../lib/flop/inference/browser-sdk-crypto";
+import { offerFromRow } from "../../node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js";
+import { hexToU8a, u8aToHex } from "@polkadot/util";
 
 type Data = Record<string, unknown>;
 
@@ -105,6 +110,8 @@ type InferenceQuote = {
   capacityStatus?: "available" | "unavailable" | "unverified";
   economicStatus?: string;
   durationSeconds?: number;
+  checkedAt?: string;
+  plan?: Record<string, unknown>;
   fees?: {
     open: string;
   };
@@ -448,6 +455,59 @@ export default function FlopPage() {
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [sessionPassword, setSessionPassword] = useState("");
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [sessionReply, setSessionReply] = useState("");
+  const [sessionError, setSessionError] = useState("");
+
+  async function runSelectedInference(offer: Offer) {
+    if (process.env.NODE_ENV !== "test" || !selectedMiner || !quote?.ok || !quote.plan || !offer.pricing) return;
+    setSessionBusy(true);
+    setSessionError("");
+    setSessionReply("");
+    try {
+      const wallet = loadWallet();
+      if (!wallet) throw Error("WALLET_REQUIRED");
+      const plan = quote.plan;
+      const identity = plan.modelIdentity as Record<string, string>;
+      const signed = offerFromRow(plan.signedOffer as Parameters<typeof offerFromRow>[0]);
+      if (signed.offer.forward === null) signed.offer.forward = undefined;
+      const now = Date.now();
+      const priceExpiry = Date.parse(offer.pricing.expiresAt);
+      const quoteExpiry = Date.parse(quote.checkedAt ?? "") + 60000;
+      const expiresAt = Math.min(priceExpiry, quoteExpiry, now + 60000);
+      const price = offer.pricing.flopPerGn;
+      if (!/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(price) || !Number.isSafeInteger(expiresAt) || expiresAt <= now) throw Error("QUOTE_EXPIRED");
+      const [whole, fraction = ""] = price.split(".");
+      const priceRaw = (BigInt(whole) * 10n ** 18n + BigInt(fraction.padEnd(18, "0"))).toString();
+      const genesisHash = "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800";
+      const message = sessionOfferMessage(hexToU8a(genesisHash), signed.offer);
+      const offerHash = u8aToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(message))));
+      const approval = {
+        approvalId: u8aToHex(crypto.getRandomValues(new Uint8Array(32))), genesisHash,
+        wallet: wallet.address, miner: String(plan.miner), modelHash: String(plan.modelHash),
+        precision: Number(plan.precision), measuredRoot: identity.measuredRoot,
+        decodePolicyHash: identity.decodePolicyHash, enclaveKey: String(plan.enclaveKey),
+        identityHash: String(plan.identityHash), escrowRaw: String(plan.escrowRaw),
+        approvedMaxRaw: String(BigInt(String(plan.escrowRaw)) + BigInt(String(plan.feeCapRaw))),
+        approvedMultiplierRaw: String(BigInt(feeLimit) * 10n ** 18n),
+        endpoint: new URL(String(plan.endpoint)).href, model: String(plan.model),
+        registryModel: identity.registryModel, registryVersion: identity.registryVersion,
+        promptHash: await hashInferencePrompt(prompt), maxTokens: 64,
+        maxDurationSeconds: Number(quote.durationSeconds), maxDurationBlocksRaw: String(plan.durationBlocks),
+        pricePerGnRaw: priceRaw, offerNonceRaw: String(plan.nonce), offerMessageHash: offerHash,
+        offerExpiryBlockRaw: String(plan.expiry), pricingExpiresAtMs: expiresAt,
+        approvedAtMs: now, expiresAtMs: expiresAt,
+      };
+      const result = await runBrowserInferenceSession({ approval, plan, signedOffer: signed, prompt, password: sessionPassword, wallet });
+      setSessionReply(result.reply);
+    } catch {
+      setSessionError(lang === "tr" ? "Oturum tamamlanamadı." : "The session could not be completed.");
+    } finally {
+      setSessionPassword("");
+      setSessionBusy(false);
+    }
+  }
 
   const [quoteElapsed, setQuoteElapsed] = useState(0);
 
@@ -554,6 +614,9 @@ export default function FlopPage() {
 
   useEffect(() => {
     setReviewOpen(false);
+    setSessionPassword("");
+    setSessionReply("");
+    setSessionError("");
 
     if (!selectedMiner) return;
 
@@ -2455,20 +2518,33 @@ export default function FlopPage() {
                                     {prompt}
                                   </pre>
 
+                                  {process.env.NODE_ENV === "test" && (
+                                    <label>
+                                      {lang === "tr" ? "Cüzdan şifresi" : "Wallet password"}
+                                      <input type="password" autoComplete="current-password" value={sessionPassword}
+                                        onChange={event => setSessionPassword(event.target.value)} />
+                                    </label>
+                                  )}
+
                                   <button
                                     type="button"
                                     className="flopReviewButton"
-                                    disabled
+                                    disabled={process.env.NODE_ENV !== "test" || sessionBusy || !sessionPassword ||
+                                      !offer.pricing || quote.normalAffordable !== true || quote.capacityStatus !== "available"}
+                                    onClick={() => void runSelectedInference(offer)}
                                   >
                                     {lang === "tr"
                                       ? "Onayla ve çalıştır"
                                       : "Approve and run"}
                                   </button>
 
+                                  {sessionReply && <pre className="flopPromptPreview">{sessionReply}</pre>}
+                                  {sessionError && <small role="alert">{sessionError}</small>}
+
                                   <small>
                                     {lang === "tr"
-                                      ? "İmzalama bağlantısı henüz etkin değil."
-                                      : "Wallet signing is not enabled yet."}
+                                      ? "Gerçek ödeme kapalı."
+                                      : "Real payments are disabled."}
                                   </small>
 
                                   <button

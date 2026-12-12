@@ -22,6 +22,10 @@ export function assertApprovedForceOpen(
   approvedDuration: bigint,
   now = Date.now()
 ) {
+  // Force-open is never permitted for the web payment flow.
+  if (method === "forceOpen") {
+    throw new Error("FORCE_OPEN_DISABLED");
+  }
   const approval = validateInferenceApproval(input, now);
 
   if (method !== "forceOpen" || args.length !== 9) {

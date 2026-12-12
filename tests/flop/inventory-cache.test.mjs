@@ -16,14 +16,17 @@ function healthy(overrides = {}) {
     catalogStatus: 'available',
     pageError: null,
     pagesRead: 5,
-    uniqueMiners: 112,
-    minersWithOffers: 80,
-    verifiedOffers: 437,
+    uniqueMiners: 1,
+    minersWithOffers: 1,
+    verifiedOffers: 1,
     totalIndexedOffers: 28375,
     miners: [
       {
         account: 'test-miner',
-        offers: [],
+        endpoint: 'https://miner.example',
+        enclaveKey: 'key',
+        identityHash: 'identity',
+        offers: [{ miner: 'test-miner', enclaveKey: 'key', modelHash: 'model-hash', model: 'model', precision: 1, nonce: '1', minEscrowRaw: '100', minEscrowFlop: '0.0000000000000001', maxDurationBlocks: '100', expiryBlock: '999999', verification: 'offer_signature_verified', expiryVerified: false, paymentReady: false }],
         paymentReady: false,
       },
     ],
@@ -57,7 +60,7 @@ test('Healthy inventory is marked fresh', async () => {
 
   assert.equal(result.inventoryStatus, 'fresh');
   assert.equal(result.stale, false);
-  assert.equal(result.uniqueMiners, 112);
+  assert.equal(result.uniqueMiners, 1);
   assert.equal(result.paymentReady, false);
 });
 
@@ -95,8 +98,8 @@ test('Offer source failure preserves last good snapshot', async () => {
 
     assert.equal(result.inventoryStatus, 'stale');
     assert.equal(result.retainedSnapshot, true);
-    assert.equal(result.minersWithOffers, 80);
-    assert.equal(result.verifiedOffers, 437);
+    assert.equal(result.minersWithOffers, 1);
+    assert.equal(result.verifiedOffers, 1);
     assert.equal(result.miners.length, 1);
     assert.equal(result.latestOfferSourceStatus, 'unavailable');
     assert.equal(result.paymentReady, false);
@@ -146,7 +149,7 @@ test('Partial directory failure uses current verified inventory', async () => {
     const result = await cache.getInventory();
 
     assert.equal(result.stale, true);
-    assert.equal(result.uniqueMiners, 48);
+    assert.equal(result.uniqueMiners, 1);
     assert.equal(result.retainedSnapshot, false);
     assert.equal(result.inventoryStatus, 'degraded');
     assert.equal(result.retryInSeconds, 30);
@@ -176,7 +179,7 @@ test('Partial offer pagination cannot replace snapshot', async () => {
     const result = await cache.getInventory();
 
     assert.equal(result.stale, true);
-    assert.equal(result.verifiedOffers, 437);
+    assert.equal(result.verifiedOffers, 1);
     assert.equal(result.latestPageError, 'HTTP 429');
   });
 });
@@ -246,7 +249,7 @@ test('Successful recovery replaces stale snapshot', async () => {
 
     assert.equal(result.stale, false);
     assert.equal(result.inventoryStatus, 'fresh');
-    assert.equal(result.uniqueMiners, 115);
+    assert.equal(result.uniqueMiners, 1);
     assert.equal(result.consecutiveFailures, 0);
     assert.equal(result.retryInSeconds, 30);
   });
@@ -434,7 +437,7 @@ test('Partial discovery cannot replace complete snapshot', async () => {
     const result = await cache.getInventory();
 
     assert.equal(result.retainedSnapshot, true);
-    assert.equal(result.uniqueMiners, 112);
+    assert.equal(result.uniqueMiners, 1);
     assert.equal(result.paymentReady, false);
   });
 });

@@ -23,7 +23,7 @@ const base = {
   identityHash: hash("f"),
   escrowRaw: "800",
   approvedMaxRaw: "900",
-  approvedMultiplierRaw: "1000000000000000000",
+  approvedMultiplierRaw: "50000000000000000000",
   endpoint: "https://miner.example/",
   model: "synthetic-test-model",
   registryModel: "synthetic-registry",
@@ -96,7 +96,7 @@ const rejected = [
   ["23 - zero budget",{approvedMaxRaw:"0"},"INVALID_APPROVAL_BUDGET"],
   ["24 - budget equals escrow",{approvedMaxRaw:"800"},"INVALID_APPROVAL_BUDGET"],
   ["25 - budget below escrow",{approvedMaxRaw:"799"},"INVALID_APPROVAL_BUDGET"],
-  ["26 - zero multiplier",{approvedMultiplierRaw:"0"},"INVALID_APPROVAL_BUDGET"],
+  ["26 - zero multiplier",{approvedMultiplierRaw:"0"},"INVALID_APPROVED_FEE_LIMIT"],
   ["27 - invalid raw amount",{escrowRaw:"1.5"},"INVALID_RAW_AMOUNT"],
   ["28 - budget overflow",{approvedMaxRaw:(1n<<128n).toString()},"AMOUNT_OVERFLOW"],
 ];

@@ -204,6 +204,7 @@ function mergeInventory(
       now - entry.seenAt >= MAX_STALE_AGE ||
       (
         incoming.discoveryComplete === true &&
+        current.retainedSnapshot !== true &&
         !currentKeys.has(key)
       )
     ) {
@@ -220,7 +221,7 @@ function mergeInventory(
       seenAt: now,
       offers: mergeOffers(
         previous?.offers ?? new Map(),
-        Array.isArray(miner.offers) ? miner.offers : [],
+        incoming.offerSourceStatus === "available" && Array.isArray(miner.offers) ? miner.offers : [],
         now
       ),
     });
@@ -271,14 +272,14 @@ function mergeInventory(
     uniqueMiners: new Set(
       merged.map(m => m.account)
     ).size,
-    minersWithOffers: new Set(
+    minersWithOffers: current.minersWithOffers === null && merged.every(m => m.offers.length === 0) ? null : new Set(
       merged.filter(m => m.offers.length > 0)
         .map(m => m.account)
     ).size,
-    verifiedOffers: new Set(
+    verifiedOffers: current.verifiedOffers === null && merged.every(m => m.offers.length === 0) ? null : new Set(
       merged.flatMap(m => m.offers.map(offerKey))
     ).size,
-    retainedSnapshot: false,
+    retainedSnapshot: current.retainedSnapshot === true,
     retainedOffers: retained,
     stale: current.stale === true || retained,
     partial: true,
@@ -339,11 +340,11 @@ function pruneCachedInventory(
     uniqueMiners: new Set(
       miners.map(m => m.account)
     ).size,
-    minersWithOffers: new Set(
+    minersWithOffers: data.minersWithOffers === null && miners.every(m => m.offers.length === 0) ? null : new Set(
       miners.filter(m => m.offers.length > 0)
         .map(m => m.account)
     ).size,
-    verifiedOffers: new Set(
+    verifiedOffers: data.verifiedOffers === null && miners.every(m => m.offers.length === 0) ? null : new Set(
       miners.flatMap(m => m.offers.map(offerKey))
     ).size,
     paymentReady: false,
@@ -471,7 +472,7 @@ async function getInventory(
 
       if (age >= 0 && age < MAX_STALE_AGE) {
         return {
-          ...cache.data,
+          ...pruneCachedInventory(cache.data),
           staleAgeSeconds: Math.floor(age / 1000),
         };
       }
@@ -505,6 +506,7 @@ async function getInventory(
           cache.data.latestCatalogStatus ?? "unknown",
         paymentReady: false,
       };
+      return cache.data;
     }
 
     return pruneCachedInventory(cache.data);
@@ -553,6 +555,7 @@ async function getInventory(
             latestFailedSources: current.failedSources,
             latestOfferSourceStatus: current.offerSourceStatus,
             latestCatalogStatus: current.catalogStatus,
+            latestPageError: current.pageError ?? null,
             consecutiveFailures: 0,
             retryInSeconds: 30,
             degradationReason:
