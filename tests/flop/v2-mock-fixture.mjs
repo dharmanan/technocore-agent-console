@@ -6,6 +6,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { Keyring } from '@polkadot/keyring';
+import { TypeRegistry } from '@polkadot/types/create';
 import { cryptoWaitReady, encodeAddress, decodeAddress } from '@polkadot/util-crypto';
 import { u8aToHex } from '@polkadot/util';
 import { loadVerifiedSdk } from '../../lib/flop/sdk-loader.mjs';
@@ -93,6 +94,27 @@ export function fixture(t) {
     hwCalibration: { calibrationLeaseBlocks: 10000 },
     babe: { expectedBlockTime: 1000 } } };
   const estimate = amount => () => ({ paymentInfo: async () => ({ partialFee: common.parseFlop(amount) }) });
+  const signingRegistry = new TypeRegistry();
+  signingRegistry.setSignedExtensions(['CheckNonce']);
+
+  const signingPayload = {
+    address:addr,
+    genesisHash:common.GENESIS,
+    method:'0x0102',
+    specVersion:'1',
+    transactionVersion:'1',
+    tip:'0',
+    signedExtensions:['CheckNonce'],
+    version:4,
+    era:'0x0500',
+    blockHash:hex('3'),
+    blockNumber:'100',
+    nonce:'3'
+  };
+
+  control.signingRegistry=signingRegistry;
+  control.signingPayload=signingPayload;
+
   let snapshotsAfterProof = 0;
   const api = { rpc: { chain: { getFinalizedHead: async () => {
     if (control.proofCalls && control.expireOnProof) control.block = 950;
@@ -107,7 +129,11 @@ export function fixture(t) {
     return { specVersion: 1014047 };
   } } },
     at: async () => at, query: at.query, genesisHash: { toU8a: () => bytes(control.genesis ?? common.GENESIS) },
-    registry: { createType: (type, value) => {
+    registry: {
+      signedExtensions: signingRegistry.signedExtensions,
+      createType: (type,value,options) => {
+      if(type==='ExtrinsicPayload')
+        return signingRegistry.createType(type,value,options);
       assert.equal(type, 'BlockNumber');
       return BigInt(value);
     } },
@@ -157,7 +183,10 @@ export function fixture(t) {
         return identity;
       }, minerCalibrated: async () => !control.noCalibration,
         chain: { forceOpen: assert.fail, openChannelWithOffer: async () => {
-          if (signer.signer) control.lastSignature=await signer.signer.signPayload({address:addr,genesisHash:common.GENESIS,method:'0x0102',specVersion:'1',transactionVersion:'1',tip:'0',signedExtensions:['CheckNonce'],version:4,era:'0x0500',blockHash:hex('3'),blockNumber:'100',nonce:'3'});
+          if (signer.signer)
+            control.lastSignature=await signer.signer.signPayload(
+              structuredClone(signingPayload)
+            );
           else signer.sign(Buffer.from('mock signing payload'));
           control.openCalls++;
           if (control.duringOpen) throw Error('submission outcome unknown');

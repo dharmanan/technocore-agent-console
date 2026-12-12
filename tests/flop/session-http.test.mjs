@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Keyring } from '@polkadot/keyring';
 import { cryptoWaitReady } from '@polkadot/util-crypto';
 import { u8aToHex } from '@polkadot/util';
+import { signatureFixture } from './extrinsic-signature-fixture.mjs';
 import { POST, GET, DELETE } from '../../app/api/flop/inference/session/route.ts';
 const url='https://console.example/api/flop/inference/session';
 const origin='https://console.example';
@@ -52,13 +53,28 @@ test('synthetic SDK signer request crosses authenticated HTTP once',async t=>{
   const {id,token}=await (await POST(request('POST',json,{action:'authorize',id:c.id,signature}))).json();
   const auth={'x-flop-session-id':id,'x-flop-session-token':token};
   const session=requireSession(id,token);
-  const sdkWait=session.bridge.signer.signer.signPayload({address:pair.address,method:'0x1234'});
+  const fixture=signatureFixture(pair.address);
+  const sdkWait=session.bridge.signer.signer.signPayload(
+    fixture.payload,fixture.registry
+  );
   const pending=(await (await GET(request('GET',auth))).json()).signatureRequest;
   assert.equal(pending.payload.method,'0x1234');
   const fake='0x01'+u8aToHex(pair.sign(new TextEncoder().encode('synthetic payload'))).slice(2);
-  const body={action:'signature',requestId:pending.requestId,signature:fake};
-  assert.equal((await POST(request('POST',{...json,...auth},body))).status,200);
-  assert.equal((await sdkWait).signature,fake);
+  const body={
+    action:'signature',
+    requestId:pending.requestId,
+    signature:fake
+  };
+  assert.equal(
+    (await POST(request('POST',{...json,...auth},body))).status,400
+  );
+  assert.equal(session.signatureReleased,false);
+  body.signature=fixture.sign(pair);
+  assert.equal(
+    (await POST(request('POST',{...json,...auth},body))).status,200
+  );
+  assert.equal(session.signatureReleased,true);
+  assert.equal((await sdkWait).signature,body.signature);
   assert.equal((await POST(request('POST',{...json,...auth},body))).status,400);
   assert.equal((await DELETE(request('DELETE',auth))).status,404);
 });

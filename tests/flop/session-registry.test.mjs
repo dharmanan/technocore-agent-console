@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeAddress } from '@polkadot/util-crypto';
+import { encodeAddress, cryptoWaitReady } from '@polkadot/util-crypto';
+import { Keyring } from '@polkadot/keyring';
+import { signatureFixture } from './extrinsic-signature-fixture.mjs';
+
+await cryptoWaitReady();
 import { createSession, requireSession, discardUnsignedSession } from '../../lib/flop/v2/session-registry.mjs';
 const wallet = n => encodeAddress(new Uint8Array(32).fill(n), 42);
 
@@ -16,13 +20,33 @@ test('sessions are isolated, authenticated and unsigned sessions can be discarde
 });
 
 test('bridge releases at most one signature and prevents silent session deletion', async () => {
-  const {session, credentials} = createSession(wallet(13));
-  const promise = session.bridge.signer.signer.signPayload({address:wallet(13),method:'0x01'});
+  const pair = new Keyring({type:'sr25519',ss58Format:42})
+    .addFromSeed(new Uint8Array(32).fill(13));
+  const fixture = signatureFixture(pair.address,'0x0102');
+  const {session, credentials} = createSession(pair.address);
+  const promise = session.bridge.signer.signer.signPayload(
+    fixture.payload,fixture.registry
+  );
   const request = session.bridge.getRequest();
-  assert.throws(() => session.bridge.submitSignature('wrong', '0x01' + '00'.repeat(64)), /SIGNATURE_REQUEST_INVALID/);
-  session.bridge.submitSignature(request.requestId, '0x01' + '00'.repeat(64));
-  assert.equal((await promise).signature, '0x01' + '00'.repeat(64));
-  assert.throws(() => session.bridge.submitSignature(request.requestId, '0x01' + '00'.repeat(64)), /SIGNATURE_REQUEST_INVALID/);
+  const signature = fixture.sign(pair);
+  await assert.rejects(
+    session.bridge.submitSignature('wrong',signature),
+    /SIGNATURE_REQUEST_INVALID/
+  );
+  await assert.rejects(
+    session.bridge.submitSignature(
+      request.requestId,'0x01'+'00'.repeat(64)
+    ),
+    /INVALID_EXTERNAL_WALLET_SIGNATURE/
+  );
+  assert.equal(session.signatureReleased,false);
+  await session.bridge.submitSignature(request.requestId,signature);
+  assert.equal(session.signatureReleased,true);
+  assert.equal((await promise).signature,signature);
+  await assert.rejects(
+    session.bridge.submitSignature(request.requestId,signature),
+    /SIGNATURE_REQUEST_INVALID/
+  );
   await assert.rejects(session.bridge.signer.signer.signPayload({}), /SIGNATURE_REQUEST_NOT_ALLOWED/);
   assert.throws(() => discardUnsignedSession(credentials.id, credentials.token), /SESSION_REQUIRES_RECONCILIATION/);
 });
@@ -48,12 +72,23 @@ test('synthetic browser signature crosses bridge once and verifies against the s
   const pair = new Keyring({type:'sr25519',ss58Format:42}).addFromSeed(new Uint8Array(32).fill(77));
   const {session,credentials}=createSession(pair.address);
   const bytes=new TextEncoder().encode('synthetic-only signing payload');
-  const waiting=session.bridge.signer.signer.signPayload({address:pair.address,method:'0x1234'});
+  const fixture=signatureFixture(pair.address);
+  const waiting=session.bridge.signer.signer.signPayload(
+    fixture.payload,fixture.registry
+  );
   const request=session.bridge.getRequest();
   const signature='0x01'+u8aToHex(pair.sign(bytes)).slice(2);
   assert.equal(signatureVerify(bytes,signature,pair.address).isValid,true);
   assert.equal(signatureVerify(new TextEncoder().encode('changed'),signature,pair.address).isValid,false);
-  session.bridge.submitSignature(request.requestId,signature);
-  assert.equal((await waiting).signature,signature);
+  await assert.rejects(
+    session.bridge.submitSignature(request.requestId,signature),
+    /INVALID_EXTERNAL_WALLET_SIGNATURE/
+  );
+  assert.equal(session.signatureReleased,false);
+  const openingSignature=fixture.sign(pair);
+  await session.bridge.submitSignature(
+    request.requestId,openingSignature
+  );
+  assert.equal((await waiting).signature,openingSignature);
   assert.throws(()=>discardUnsignedSession(credentials.id,credentials.token),/SESSION_REQUIRES_RECONCILIATION/);
 });

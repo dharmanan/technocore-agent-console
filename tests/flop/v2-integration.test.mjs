@@ -50,16 +50,21 @@ async function scenario(t, tamper=false) {
     return response;
   };
   setMockAdaptersForTests({sdkFactory:async()=>f.sdk,http:f.http,now:()=>f.control.clock});
-  const head=hash('3'), mockPayload=new TextEncoder().encode('synthetic mock extrinsic');
+  const head=hash('3');
   const codec=value=>({toHex:()=>typeof value==='string'?value:u8aToHex(value),toString:()=>String(value)});
   const browserApi={genesisHash:{toHex:()=>approval.genesisHash},runtimeVersion:{specVersion:1,transactionVersion:1},extrinsicVersion:4,
-    registry:{signedExtensions:['CheckNonce'],createType:(kind)=>{
+    registry:{
+      signedExtensions:f.control.signingRegistry.signedExtensions,
+      createType:(kind,value,options)=>{
       if(kind==='Call'){
         const opened=f.control.lastOpen;
         return {toHex:()=> '0x0102',section:'computeChannel',method:'openChannelWithProfiledOffer',args:[codec('0x0102'),codec(opened.minerSignature),codec(opened.measuredRoot),codec(opened.decodePolicyHash),codec(opened.agentKey),codec(opened.escrow),codec(opened.agentSignature),codec('Standard'),codec('1')]};
       }
       if(kind==='ExtrinsicEra')return {isMortalEra:true,asMortalEra:{birth:()=>90,death:()=>200}};
-      if(kind==='ExtrinsicPayload')return {sign:pair=>({signature:'0x01'+u8aToHex(pair.sign(mockPayload)).slice(2)})};
+      if(kind==='ExtrinsicPayload')
+        return f.control.signingRegistry.createType(
+          kind,value,options
+        );
       return codec('0x0102');
     }},
     rpc:{system:{health:async()=>({isSyncing:{isFalse:true}}),accountNextIndex:async()=>3},chain:{getHeader:async()=>({hash:{toHex:()=>head},number:100}),getFinalizedHead:async()=>({toHex:()=>head}),getBlockHash:async()=>({toHex:()=>head})}},
@@ -97,7 +102,19 @@ async function scenario(t, tamper=false) {
   assert.equal(terminal.settleTx,hash('1'));
   assert.equal(terminal.chainVerified,false);
   assert.equal(terminal.voucherVerified,false);
-  assert.equal(signatureVerify(mockPayload,f.control.lastSignature.signature,wallet.address).isValid,true);
+  const {assertExternalSignature}=await import(
+    '../../lib/flop/v2/external-signature-verifier.mjs'
+  );
+
+  assert.equal(
+    await assertExternalSignature(
+      f.control.signingRegistry,
+      wallet.address,
+      f.control.signingPayload,
+      f.control.lastSignature.signature
+    ),
+    true
+  );
   const prepared=await readRecovery(wallet.address,f.channel,'prepared',password);
   assert.equal(prepared.approvalId,approval.approvalId);
   assert.equal(f.control.openCalls,1);

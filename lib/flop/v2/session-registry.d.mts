@@ -7,7 +7,7 @@ export type Session = {
   evidenceRequest: { requestId: string; evidence: unknown } | null;
   bridge: {
     getRequest(): unknown;
-    submitSignature(requestId: string, signature: string): void;
+    submitSignature(requestId: string, signature: string): Promise<void>;
   };
 };
 export function createSession(address: string): {

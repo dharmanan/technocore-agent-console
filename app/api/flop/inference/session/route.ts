@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     }
     if (body.action === "signature" && Object.keys(body).length === 3 && typeof body.requestId === "string" && typeof body.signature === "string") {
       const session = requireSession(request.headers.get("x-flop-session-id") ?? "", request.headers.get("x-flop-session-token") ?? "");
-      session.bridge.submitSignature(body.requestId, body.signature);
+      await session.bridge.submitSignature(body.requestId, body.signature);
       return response({ status: "signature_received" });
     }
     if (body.action === "evidence_saved" && Object.keys(body).length === 2 && typeof body.requestId === "string") {
