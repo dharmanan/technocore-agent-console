@@ -18,6 +18,8 @@ import { hashInferencePrompt } from "../../lib/flop/inference/request-guard";
 import { sessionOfferMessage } from "../../lib/flop/inference/browser-sdk-crypto";
 import { offerFromRow } from "../../node_modules/@flop-labs/sdk/dist/compute-channel/offer-row.js";
 import { hexToU8a, u8aToHex } from "@polkadot/util";
+import { withBrowserChain, quoteChannelRecovery, verifyChannelVoucher } from "../../lib/flop/inference/browser-chain";
+import { inspectRecoveryHistory, readRecovery, saveRecovery } from "../../lib/flop/inference/recovery-storage";
 
 type Data = Record<string, unknown>;
 
@@ -459,6 +461,58 @@ export default function FlopPage() {
   const [sessionBusy, setSessionBusy] = useState(false);
   const [sessionReply, setSessionReply] = useState("");
   const [sessionError, setSessionError] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryHistory, setRecoveryHistory] = useState<Awaited<ReturnType<typeof inspectRecoveryHistory>>>([]);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const [voucherBlock, setVoucherBlock] = useState("");
+
+  async function refreshRecoveryHistory() {
+    setRecoveryBusy(true);
+    setRecoveryMessage("");
+    try {
+      const wallet = loadWallet();
+      if (!wallet) throw Error("WALLET_REQUIRED");
+      const records = await withBrowserChain(api => inspectRecoveryHistory(api, wallet.address, recoveryPassword));
+      setRecoveryHistory(records);
+      if (!records.length) setRecoveryMessage(lang === "tr" ? "Kayıtlı kanal yok." : "No saved channels.");
+    } catch {
+      setRecoveryHistory([]);
+      setRecoveryMessage(lang === "tr" ? "Kayıtlar veya kesinleşmiş zincir durumu doğrulanamadı." : "Saved records or finalized chain state could not be verified.");
+    } finally {
+      setRecoveryPassword("");
+      setRecoveryBusy(false);
+    }
+  }
+
+  async function showRecoveryQuote(channelId: string, action: "timeout" | "finalize") {
+    setRecoveryBusy(true);
+    try {
+      const wallet = loadWallet();
+      if (!wallet) throw Error("WALLET_REQUIRED");
+      const result = await withBrowserChain(api => quoteChannelRecovery(api, wallet.address, channelId, action));
+      setRecoveryMessage(`${action}: ${quoteFlop(result.feeRaw, true)}`);
+    } catch {
+      setRecoveryMessage(lang === "tr" ? "İşlem henüz uygun değil veya ücret doğrulanamadı." : "The operation is not yet eligible or its fee could not be verified.");
+    } finally { setRecoveryBusy(false); }
+  }
+
+  async function checkVoucher(channelId: string, txHash: string) {
+    setRecoveryBusy(true);
+    try {
+      const wallet = loadWallet();
+      if (!wallet || !/^[1-9][0-9]{0,14}$/.test(voucherBlock)) throw Error("INVALID_VOUCHER_QUERY");
+      const proof = await withBrowserChain(api => verifyChannelVoucher(api, wallet.address, channelId, txHash, Number(voucherBlock)));
+      if (!proof.verified) throw Error("VOUCHER_UNVERIFIED");
+      const previous = await readRecovery(wallet.address, channelId, "voucher", recoveryPassword);
+      if (previous === null) await saveRecovery(wallet.address, channelId, "voucher", recoveryPassword, proof);
+      else if (JSON.stringify(previous) !== JSON.stringify(proof)) throw Error("VOUCHER_PROOF_MISMATCH");
+      setRecoveryHistory(items => items.map(item => item.channelId === channelId ? { ...item, voucherVerified: true } : item));
+      setRecoveryMessage(lang === "tr" ? "Voucher kesinleşmiş olaylarla doğrulandı." : "Voucher verified against finalized events.");
+    } catch {
+      setRecoveryMessage(lang === "tr" ? "Voucher doğrulanamadı." : "Voucher could not be verified.");
+    } finally { setRecoveryPassword(""); setRecoveryBusy(false); }
+  }
 
   async function runSelectedInference(offer: Offer) {
     if (process.env.NODE_ENV !== "test" || !selectedMiner || !quote?.ok || !quote.plan || !offer.pricing) return;
@@ -2609,7 +2663,24 @@ export default function FlopPage() {
       <section className="flopModules flopSessionModules">
         <article className="flopPanel">
           <h2>{t.activity}</h2>
-          <p>{t.pending}</p>
+          <p>{lang === "tr" ? "Şifreli kanal kayıtları ve kesinleşmiş durumları" : "Encrypted channel records and finalized status"}</p>
+          <label>{lang === "tr" ? "Cüzdan şifresi" : "Wallet password"}
+            <input type="password" autoComplete="current-password" value={recoveryPassword} onChange={event => setRecoveryPassword(event.target.value)} />
+          </label>
+          <button type="button" className="flopSelectMiner" disabled={recoveryBusy || !recoveryPassword} onClick={() => void refreshRecoveryHistory()}>
+            {lang === "tr" ? "Kayıtları kontrol et" : "Check records"}
+          </button>
+          <label>{lang === "tr" ? "Settlement blok numarası" : "Settlement block number"}
+            <input inputMode="numeric" value={voucherBlock} onChange={event => setVoucherBlock(event.target.value)} />
+          </label>
+          {recoveryMessage && <p role="status">{recoveryMessage}</p>}
+          {recoveryHistory.map(item => <div key={item.channelId}>
+            <code>{item.channelId}</code> · {item.state} · {item.receiptSaved ? (lang === "tr" ? "Receipt kaydedildi" : "Receipt saved") : (lang === "tr" ? "Receipt yok" : "No receipt")}
+            {item.settlementReported && <span> · {item.voucherVerified ? (lang === "tr" ? "Voucher doğrulandı" : "Voucher verified") : (lang === "tr" ? "Voucher doğrulanmadı" : "Voucher unverified")}</span>}
+            {item.state === "Closed" && item.settleTx && !item.voucherVerified && <button type="button" disabled={recoveryBusy || !recoveryPassword || !voucherBlock} onClick={() => void checkVoucher(item.channelId, item.settleTx!)}>{lang === "tr" ? "Voucher doğrula" : "Verify voucher"}</button>}
+            {item.state === "Open" && <button type="button" disabled={recoveryBusy} onClick={() => void showRecoveryQuote(item.channelId, "timeout")}>Timeout</button>}
+            {item.state === "Settling" && <button type="button" disabled={recoveryBusy} onClick={() => void showRecoveryQuote(item.channelId, "finalize")}>Finalize</button>}
+          </div>)}
         </article>
       </section>
     </main>

@@ -1,4 +1,4 @@
-import { createWalletChallenge, createSessionWithProof, requireSession, discardUnsignedSession, startSession } from "../../../../../lib/flop/v2/session-registry.mjs";
+import { createWalletChallenge, createSessionWithProof, requireSession, discardUnsignedSession, startSession, acknowledgeEvidence, rejectEvidence } from "../../../../../lib/flop/v2/session-registry.mjs";
 import { validateInferenceApproval, type InferenceApproval } from "../../../../../lib/flop/inference/inference-approval";
 import { assertApprovedRequest } from "../../../../../lib/flop/inference/request-guard";
 
@@ -60,6 +60,16 @@ export async function POST(request: Request) {
       session.bridge.submitSignature(body.requestId, body.signature);
       return response({ status: "signature_received" });
     }
+    if (body.action === "evidence_saved" && Object.keys(body).length === 2 && typeof body.requestId === "string") {
+      const session = requireSession(request.headers.get("x-flop-session-id") ?? "", request.headers.get("x-flop-session-token") ?? "");
+      acknowledgeEvidence(session, body.requestId);
+      return response({ status: "evidence_acknowledged" });
+    }
+    if (body.action === "evidence_rejected" && Object.keys(body).length === 2 && typeof body.requestId === "string") {
+      const session = requireSession(request.headers.get("x-flop-session-id") ?? "", request.headers.get("x-flop-session-token") ?? "");
+      rejectEvidence(session, body.requestId);
+      return response({ status: "evidence_rejected" });
+    }
     if (body.action === "start" && Object.keys(body).length === 4 && typeof body.prompt === "string" && body.prompt.length <= 16000 && body.plan && typeof body.plan === "object" && body.approval && typeof body.approval === "object") {
       const session = requireSession(request.headers.get("x-flop-session-id") ?? "", request.headers.get("x-flop-session-token") ?? "");
       const approval = validateInferenceApproval(body.approval as InferenceApproval);
@@ -95,7 +105,9 @@ export async function GET(request: Request) {
     const id = request.headers.get("x-flop-session-id") ?? "";
     const token = request.headers.get("x-flop-session-token") ?? "";
     const session = requireSession(id, token);
-    return response({ status: session.status, wallet: session.wallet, signatureReleased: session.signatureReleased, signatureRequest: session.bridge.getRequest(), result: session.result ?? null, error: session.error ?? null });
+    return response({ status: session.status, wallet: session.wallet, signatureReleased: session.signatureReleased, signatureRequest: session.bridge.getRequest(),
+      evidenceRequest: session.evidenceRequest ? { requestId: session.evidenceRequest.requestId, evidence: session.evidenceRequest.evidence } : null,
+      result: session.result ?? null, error: session.error ?? null });
   } catch {
     return response({ status: "session_unavailable" }, 404);
   }

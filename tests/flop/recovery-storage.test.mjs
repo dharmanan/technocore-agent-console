@@ -223,3 +223,59 @@ test("15 - copied ciphertext rejected across stages", async () => {
     records.delete(target);
   }
 });
+
+test('only a finalized closed channel stops blocking new payments', async () => {
+  const { assertNoUnresolvedRecovery } = await import('../../lib/flop/inference/recovery-storage.ts');
+  const wallet=encodeAddress(new Uint8Array(32).fill(9),42), channel='0x'+'99'.repeat(32);
+  const genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
+  const head='0x'+'88'.repeat(32); let state='Open'; let missing=false; let syncing=false;
+  await saveRecovery(wallet,channel,'prepared',password,{wallet,channelId:channel,genesisHash:genesis});
+  const api={genesisHash:{toHex:()=>genesis},rpc:{system:{health:async()=>({isSyncing:{isFalse:!syncing}})},chain:{getFinalizedHead:async()=>({toHex:()=>head}),getHeader:async()=>({hash:{toHex:()=>head}})}},at:async()=>({query:{computeChannel:{channels:async()=>missing?{isSome:false}:{isSome:true,unwrap:()=>({state:{type:state}})}}}})};
+  await assert.rejects(assertNoUnresolvedRecovery(api,wallet,password),/EXISTING_CHANNEL_REQUIRES_REVIEW/);
+  missing=true;await assert.rejects(assertNoUnresolvedRecovery(api,wallet,password),/EXISTING_CHANNEL_REQUIRES_REVIEW/);
+  missing=false;state='Closed';syncing=true;await assert.rejects(assertNoUnresolvedRecovery(api,wallet,password),/RECOVERY_CHAIN_UNAVAILABLE/);
+  syncing=false;await assert.doesNotReject(assertNoUnresolvedRecovery(api,wallet,password));
+  await assert.rejects(assertNoUnresolvedRecovery(api,wallet,'wrong-password'));
+});
+
+test('recovery fees share one approval cap and uncertain calls cannot repeat', async () => {
+  const { reserveRecoveryFee } = await import('../../lib/flop/inference/recovery-storage.ts');
+  const wallet=encodeAddress(new Uint8Array(32).fill(10),42), channel='0x'+'77'.repeat(32), id='a'.repeat(32);
+  await saveRecovery(wallet,channel,'prepared',password,{wallet,channelId:channel});
+  await reserveRecoveryFee(wallet,channel,id,'100','40','0x0102',password);
+  await assert.rejects(reserveRecoveryFee(wallet,channel,id,'100','40','0x0102',password),/RECOVERY_APPROVAL_ALREADY_USED/);
+  const results=await Promise.allSettled([
+    reserveRecoveryFee(wallet,channel,id,'100','40','0x0103',password),
+    reserveRecoveryFee(wallet,channel,id,'100','40','0x0104',password),
+  ]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.match(String(results.find(r=>r.status==='rejected').reason),/RECOVERY_APPROVAL_REQUIRED/);
+  await assert.rejects(reserveRecoveryFee(wallet,channel,id,'200','1','0x0105',password),/RECOVERY_APPROVAL_INVALID/);
+  assert.equal([...records.values()].some(v=>v.includes('0x0102')),false);
+});
+
+test('recovery history reports only decrypted records and finalized status', async () => {
+  const { inspectRecoveryHistory }=await import('../../lib/flop/inference/recovery-storage.ts');
+  const wallet=encodeAddress(new Uint8Array(32).fill(11),42),channel='0x'+'55'.repeat(32),genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800',head='0x'+'33'.repeat(32);
+  await saveRecovery(wallet,channel,'prepared',password,{wallet,channelId:channel,genesisHash:genesis});
+  await saveRecovery(wallet,channel,'verified',password,{wallet,channel,receipt:{synthetic:true}});
+  const api={genesisHash:{toHex:()=>genesis},rpc:{system:{health:async()=>({isSyncing:{isFalse:true}})},chain:{getFinalizedHead:async()=>({toHex:()=>head}),getHeader:async()=>({hash:{toHex:()=>head},number:123})}},at:async()=>({query:{computeChannel:{channels:async()=>({isSome:true,unwrap:()=>({state:{type:'Closed'}})})}}})};
+  const records=await inspectRecoveryHistory(api,wallet,password);
+  assert.deepEqual(records,[{channelId:channel,state:'Closed',receiptSaved:true,settlementReported:false,settleTx:null,voucherVerified:false,finalizedBlock:'123',paymentReady:false}]);
+  await assert.rejects(inspectRecoveryHistory(api,wallet,'wrong-password'));
+});
+
+test('saved voucher is rechecked against finalized chain events before reporting verified', async () => {
+  const { inspectRecoveryHistory }=await import('../../lib/flop/inference/recovery-storage.ts');
+  const wallet=encodeAddress(new Uint8Array(32).fill(12),42),channel='0x'+'44'.repeat(32),genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800',head='0x'+'33'.repeat(32),tx='0x'+'22'.repeat(32),instrument='0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee';
+  await saveRecovery(wallet,channel,'prepared',password,{wallet,channelId:channel,genesisHash:genesis});
+  await saveRecovery(wallet,channel,'verified',password,{wallet,channel});
+  await saveRecovery(wallet,channel,'terminal',password,{wallet,channel,settleTx:tx});
+  await saveRecovery(wallet,channel,'voucher',password,{verified:true,channelId:channel,txHash:tx,blockNumber:500001,amountRaw:'12'});
+  let units='12';
+  const event=(section,method,data)=>({phase:{isApplyExtrinsic:true,asApplyExtrinsic:{toNumber:()=>0}},event:{section,method,data:{toHuman:()=>data}}});
+  const api={genesisHash:{toHex:()=>genesis},rpc:{system:{health:async()=>({isSyncing:{isFalse:true}})},chain:{getFinalizedHead:async()=>({toHex:()=>head}),getHeader:async()=>({hash:{toHex:()=>head},number:500001}),getBlockHash:async()=>({toHex:()=>head}),getBlock:async()=>({block:{extrinsics:[{hash:{toHex:()=>tx},method:{section:'computeChannel'}}]}})}},at:async()=>({query:{computeChannel:{channels:async()=>({isSome:true,unwrap:()=>({agent:wallet,state:{type:'Closed'}})})},system:{events:async()=>[event('system','ExtrinsicSuccess',{}),event('computeChannel','Settled',{channelId:channel}),event('assets','Issued',{owner:wallet,assetId:instrument,amount:'12'}),event('ledger','Issued',{beneficiary:wallet,instrument,units})]}}})};
+  assert.equal((await inspectRecoveryHistory(api,wallet,password))[0].voucherVerified,true);
+  units='13';
+  assert.equal((await inspectRecoveryHistory(api,wallet,password))[0].voucherVerified,false);
+});

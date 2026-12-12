@@ -2,8 +2,9 @@ export type Session = {
   wallet: string;
   status: string;
   signatureReleased: boolean;
-  result?: { channel: string; reply: string };
+  result?: { channel: string; reply: string; settlement: unknown; settleTx: string | null; voucherVerified: false };
   error?: string;
+  evidenceRequest: { requestId: string; evidence: unknown } | null;
   bridge: {
     getRequest(): unknown;
     submitSignature(requestId: string, signature: string): void;
@@ -18,3 +19,5 @@ export function createSessionWithProof(id: string, signature: string): Promise<{
 export function requireSession(id: string, token: string): Session;
 export function discardUnsignedSession(id: string, token: string): void;
 export function startSession(session: Session, input: { plan: Record<string, unknown>; prompt: string; duration: number; multiplier: string }): void;
+export function acknowledgeEvidence(session: Session, requestId: string): void;
+export function rejectEvidence(session: Session, requestId: string): void;

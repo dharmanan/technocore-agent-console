@@ -46,8 +46,15 @@ const open = {
   maxTurns:1,
   reattestEvery:1,
   openChecksPassed:true,
+  minerSignatureVerified:true,
+  agentSignatureVerified:true,
   paymentReady:false,
 };
+
+test("unverified signed opening is rejected", () => {
+  assert.throws(() => check(approval, {...open, minerSignatureVerified:false}, channel, 1100n, "10"), /CHANNEL_OPEN_UNVERIFIED/);
+  assert.throws(() => check(approval, {...open, agentSignatureVerified:false}, channel, 1100n, "10"), /CHANNEL_OPEN_UNVERIFIED/);
+});
 
 const channel = {
   state:"Open",

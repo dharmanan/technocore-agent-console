@@ -32,7 +32,7 @@ import {
 } from "./approval-consumption";
 
 import {
-  listRecoveryChannels
+  assertNoUnresolvedRecovery
 } from "./recovery-storage";
 
 export async function prepareBrowserOpeningSignature(
@@ -63,11 +63,8 @@ export async function prepareBrowserOpeningSignature(
     "technocore.flop.opening." + approval.wallet;
 
   return navigator.locks.request(lock, async () => {
-    if (listRecoveryChannels(approval.wallet).length > 0) {
-      throw Error("EXISTING_CHANNEL_REQUIRES_REVIEW");
-    }
-
     return withBrowserChain(async api => {
+      await assertNoUnresolvedRecovery(api, approval.wallet, password);
       const checked = await assertSignedOpenCryptography(
         api, approval, payload.method, offer
       );

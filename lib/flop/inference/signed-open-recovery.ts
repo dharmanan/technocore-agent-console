@@ -115,6 +115,7 @@ export async function prepareSignedOpenRecovery(
     maxDurationBlocksRaw: approval.maxDurationBlocksRaw,
     approvedMaxRaw: approval.approvedMaxRaw,
     approvedMultiplierRaw: approval.approvedMultiplierRaw,
+    approvalSnapshot: approval,
     callHex: checked.callHex,
     createdAtMs: Date.now()
   };

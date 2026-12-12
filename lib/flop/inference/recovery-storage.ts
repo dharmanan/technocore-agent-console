@@ -8,13 +8,15 @@ import {
   decodeAddress,
   encodeAddress,
 } from "@polkadot/util-crypto";
+import type { ApiPromise } from "@polkadot/api";
+import { verifyChannelVoucher } from "./browser-chain";
 
 const GENESIS =
   "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800";
 
 const PREFIX = "technocore.flop.testnet.inference.v1.";
 
-type Stage = "prepared" | "verified";
+type Stage = "prepared" | "verified" | "terminal" | "voucher";
 
 function normalize(address: string): string {
   const bytes = decodeAddress(address);
@@ -112,6 +114,12 @@ export async function saveRecovery(
     ) {
       throw new Error("PREPARED_RECOVERY_MISSING");
     }
+    if (stage === "terminal" && await readRecovery(address, channelId, "verified", password) === null) {
+      throw new Error("VERIFIED_RECOVERY_MISSING");
+    }
+    if (stage === "voucher" && await readRecovery(address, channelId, "terminal", password) === null) {
+      throw new Error("TERMINAL_RECOVERY_MISSING");
+    }
 
     const encrypted = await encryptRecovery(
       value,
@@ -147,13 +155,73 @@ export function listRecoveryChannels(
     const suffix = key.slice(prefix.length);
 
     const match = suffix.match(
-      /^(0x[0-9a-f]{64})\.(prepared|verified)$/
+      /^(0x[0-9a-f]{64})\.(prepared|verified|terminal|voucher)$/
     );
 
     if (match) channels.add(match[1]);
   }
 
   return [...channels].sort();
+}
+
+// A missing channel or unavailable finality remains unresolved. Only an
+// authenticated prepared record and a finalized Closed state lift the block.
+export async function assertNoUnresolvedRecovery(api: ApiPromise, address: string, password: string): Promise<void> {
+  const wallet = normalize(address);
+  const channels = listRecoveryChannels(wallet);
+  if (channels.length === 0) return;
+  if (api.genesisHash.toHex().toLowerCase() !== GENESIS) throw Error("RECOVERY_CHAIN_MISMATCH");
+  const [health, head] = await Promise.all([api.rpc.system.health(), api.rpc.chain.getFinalizedHead()]);
+  if (health.isSyncing.isFalse !== true) throw Error("RECOVERY_CHAIN_UNAVAILABLE");
+  const [header, at] = await Promise.all([api.rpc.chain.getHeader(head), api.at(head)]);
+  if (header.hash.toHex().toLowerCase() !== head.toHex().toLowerCase()) throw Error("RECOVERY_FINALITY_MISMATCH");
+  for (const channel of channels) {
+    const prepared = await readRecovery(wallet, channel, "prepared", password) as Record<string, unknown> | null;
+    if (!prepared || prepared.wallet !== wallet || prepared.channelId !== channel || prepared.genesisHash !== GENESIS) {
+      throw Error("RECOVERY_RECORD_UNVERIFIED");
+    }
+    const raw = await at.query.computeChannel.channels(channel) as unknown as {
+      isSome?: boolean; unwrap?: () => { state?: { type?: string } };
+    };
+    if (raw?.isSome !== true || typeof raw.unwrap !== "function" || raw.unwrap().state?.type !== "Closed") {
+      throw Error("EXISTING_CHANNEL_REQUIRES_REVIEW");
+    }
+  }
+}
+
+export async function inspectRecoveryHistory(api: ApiPromise, address: string, password: string) {
+  const wallet = normalize(address);
+  const channels = listRecoveryChannels(wallet);
+  if (channels.length > 100) throw Error("RECOVERY_HISTORY_TOO_LARGE");
+  if (api.genesisHash.toHex().toLowerCase() !== GENESIS) throw Error("RECOVERY_CHAIN_MISMATCH");
+  const [health, head] = await Promise.all([api.rpc.system.health(), api.rpc.chain.getFinalizedHead()]);
+  if (health.isSyncing.isFalse !== true) throw Error("RECOVERY_CHAIN_UNAVAILABLE");
+  const [header, at] = await Promise.all([api.rpc.chain.getHeader(head), api.at(head)]);
+  if (header.hash.toHex().toLowerCase() !== head.toHex().toLowerCase()) throw Error("RECOVERY_FINALITY_MISMATCH");
+  const records = [];
+  for (const channelId of channels) {
+    const prepared = await readRecovery(wallet, channelId, "prepared", password) as Record<string, unknown> | null;
+    if (!prepared || prepared.wallet !== wallet || prepared.channelId !== channelId || prepared.genesisHash !== GENESIS) throw Error("RECOVERY_RECORD_UNVERIFIED");
+    const evidence = await readRecovery(wallet, channelId, "verified", password) as Record<string, unknown> | null;
+    if (evidence && (evidence.channel !== channelId || evidence.wallet !== wallet)) throw Error("VERIFIED_RECOVERY_MISMATCH");
+    const terminal = await readRecovery(wallet, channelId, "terminal", password) as Record<string, unknown> | null;
+    if (terminal && (terminal.channel !== channelId || terminal.wallet !== wallet)) throw Error("TERMINAL_RECOVERY_MISMATCH");
+    const voucher = await readRecovery(wallet, channelId, "voucher", password) as Record<string, unknown> | null;
+    let voucherVerified = false;
+    if (voucher && terminal && voucher.channelId === channelId && voucher.txHash === terminal.settleTx &&
+        typeof voucher.txHash === "string" && typeof voucher.blockNumber === "number") {
+      try {
+        const check = await verifyChannelVoucher(api, wallet, channelId, voucher.txHash, voucher.blockNumber);
+        voucherVerified = check.verified === true && check.amountRaw === voucher.amountRaw;
+      } catch { voucherVerified = false; }
+    }
+    const raw = await at.query.computeChannel.channels(channelId) as unknown as { isSome?: boolean; unwrap?: () => { state?: { type?: string } } };
+    const state = raw?.isSome === true && typeof raw.unwrap === "function" ? raw.unwrap().state?.type : undefined;
+    records.push({ channelId, state: typeof state === "string" ? state : "Unknown", receiptSaved: evidence !== null,
+      settlementReported: terminal !== null, settleTx: typeof terminal?.settleTx === "string" ? terminal.settleTx : null, voucherVerified,
+      finalizedBlock: header.number.toString(), paymentReady: false as const });
+  }
+  return records;
 }
 
 
@@ -214,20 +282,37 @@ export async function reserveRecoveryFee(
       throw new Error("PREPARED_RECOVERY_MISSING");
     }
 
-    // Each authorization permits one exact recovery
-    // transaction. Uncertain submissions remain reserved.
-    if (window.localStorage.getItem(key) !== null) {
-      throw new Error("RECOVERY_APPROVAL_ALREADY_USED");
+    // Every transaction under one approval consumes its shared cap. An
+    // uncertain submission remains reserved and cannot be submitted twice.
+    const previous = window.localStorage.getItem(key);
+    let reservations: { callHex: string; feeRaw: string }[] = [];
+    if (previous !== null) {
+      if (previous.length > 2100000) throw new Error("RECOVERY_RECORD_TOO_LARGE");
+      const old = await decryptRecovery(JSON.parse(previous) as EncryptedRecovery, password, aad) as Record<string, unknown>;
+      if (old.version !== 2 || old.wallet !== wallet || old.channel !== channel ||
+          old.approvalId !== approvalId || old.approvedCapRaw !== cap.toString() || !Array.isArray(old.reservations) || old.reservations.length >= 100) {
+        throw new Error("RECOVERY_APPROVAL_INVALID");
+      }
+      reservations = old.reservations as { callHex: string; feeRaw: string }[];
     }
-
+    let total = 0n;
+    for (const item of reservations) {
+      if (!item || typeof item.callHex !== "string" || !/^0x(?:[0-9a-f]{2}){1,100000}$/.test(item.callHex)) {
+        throw new Error("RECOVERY_APPROVAL_INVALID");
+      }
+      if (item.callHex === callHex) throw new Error("RECOVERY_APPROVAL_ALREADY_USED");
+      total += parseAmount(item.feeRaw);
+      if (total > cap) throw new Error("RECOVERY_APPROVAL_INVALID");
+    }
+    if (total + fee > cap) throw new Error("RECOVERY_APPROVAL_REQUIRED");
     const record = {
-      version: 1,
+      version: 2,
       wallet,
       channel,
       approvalId,
       approvedCapRaw: cap.toString(),
-      reservedFeeRaw: fee.toString(),
-      callHex,
+      reservedFeeRaw: (total + fee).toString(),
+      reservations: [...reservations, { callHex, feeRaw: fee.toString() }],
       status: "reserved",
       createdAt: Date.now()
     };

@@ -229,6 +229,12 @@ export async function assertSignedOpenCryptography(
 
   return Object.freeze({
     ...checked,
+    genesisHash: approval.genesisHash,
+    modelHash: approval.modelHash,
+    measuredRoot: approval.measuredRoot,
+    decodePolicyHash: approval.decodePolicyHash,
+    precision: approval.precision,
+    maxDuration: approval.maxDurationBlocksRaw,
     channelId,
     minerSignatureVerified: true as const,
     agentSignatureVerified: true as const,

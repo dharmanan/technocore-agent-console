@@ -8,15 +8,16 @@ test('V2 mocked discovery picks signed miner offer', async t => {
   assert.equal(result.result.ok,true,JSON.stringify(result.result));
 });
 
-test('synthetic selected offer flows through browser, HTTP, V2 SDK runner and verified mock reply', async t => {
+async function scenario(t, tamper=false) {
   const { setMockAdaptersForTests } = await import('../../lib/flop/v2/session-registry.mjs');
-  const { runBrowserInferenceSession, setBrowserSignerForTests } = await import('../../lib/flop/inference/browser-session.ts');
-  const { withUnlockedWallet } = await import('../../lib/flop/wallet/keystore.ts');
-  const { saveRecovery, readRecovery } = await import('../../lib/flop/inference/recovery-storage.ts');
-  const { consumeInferenceApproval } = await import('../../lib/flop/inference/approval-consumption.ts');
+  const { runBrowserInferenceSession, assertEvidenceCryptography } = await import('../../lib/flop/inference/browser-session.ts');
+  const { setBrowserChainForTests } = await import('../../lib/flop/inference/browser-chain.ts');
+  const { loadVerifiedSdk } = await import('../../lib/flop/sdk-loader.mjs');
+  const { signatureVerify } = await import('@polkadot/util-crypto');
+  const { readRecovery } = await import('../../lib/flop/inference/recovery-storage.ts');
   const { POST, GET, DELETE } = await import('../../app/api/flop/inference/session/route.ts');
   const { createHash } = await import('node:crypto');
-  const { u8aToHex } = await import('@polkadot/util');
+  const { u8aToHex, hexToU8a } = await import('@polkadot/util');
   const oldEnv=process.env.NODE_ENV, oldFetch=globalThis.fetch, oldWindow=globalThis.window;
   const oldNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
   process.env.NODE_ENV='test';
@@ -24,7 +25,7 @@ test('synthetic selected offer flows through browser, HTTP, V2 SDK runner and ve
   const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k),key:i=>[...values.keys()][i]??null,get length(){return values.size;}};
   globalThis.window={localStorage:storage};
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{request:async (_name,fn)=>fn()}}});
-  t.after(()=>{setMockAdaptersForTests(null);setBrowserSignerForTests();if(oldEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=oldEnv;globalThis.fetch=oldFetch;if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;if(oldNavigator)Object.defineProperty(globalThis,'navigator',oldNavigator);else delete globalThis.navigator;});
+  t.after(()=>{setMockAdaptersForTests(null);setBrowserChainForTests();if(oldEnv===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=oldEnv;globalThis.fetch=oldFetch;if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;if(oldNavigator)Object.defineProperty(globalThis,'navigator',oldNavigator);else delete globalThis.navigator;});
   const f=fixture(t);
   const selected=await f.worker('discover').run();
   assert.equal(selected.result.ok,true,JSON.stringify(selected.result));
@@ -32,30 +33,78 @@ test('synthetic selected offer flows through browser, HTTP, V2 SDK runner and ve
   const prompt='Synthetic mock inference prompt', password='synthetic-password';
   const wallet={address:f.pair.address,type:'sr25519',keystore:f.pair.toJson(password)};
   const now=Date.now(), hash=n=>'0x'+n.repeat(64);
-  const approval={approvalId:hash('a'),genesisHash:'0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800',wallet:wallet.address,miner:plan.miner,modelHash:plan.modelHash,precision:plan.precision,measuredRoot:identity.measuredRoot,decodePolicyHash:identity.decodePolicyHash,enclaveKey:plan.enclaveKey,identityHash:plan.identityHash,escrowRaw:plan.escrowRaw,approvedMaxRaw:String(BigInt(plan.escrowRaw)+BigInt(plan.feeCapRaw)),approvedMultiplierRaw:'50000000000000000000',endpoint:new URL(plan.endpoint).href,model:plan.model,registryModel:identity.registryModel,registryVersion:identity.registryVersion,promptHash:'0x'+createHash('sha256').update(prompt).digest('hex'),maxTokens:64,maxDurationSeconds:1200,maxDurationBlocksRaw:plan.durationBlocks,pricePerGnRaw:'10',offerNonceRaw:plan.nonce,offerMessageHash:hash('8'),offerExpiryBlockRaw:plan.expiry,pricingExpiresAtMs:now+60000,approvedAtMs:now-1000,expiresAtMs:now+30000};
+  const realSdk=await loadVerifiedSdk();
+  const signedOffer=f.sdk.offerFromRow(plan.signedOffer);
+  if(signedOffer.offer.forward===null)signedOffer.offer.forward=undefined;
+  const offerHash='0x'+createHash('sha256').update(realSdk.sessionOfferMessage(Buffer.from('918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800','hex'),signedOffer.offer)).digest('hex');
+  const approval={approvalId:hash('a'),genesisHash:'0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800',wallet:wallet.address,miner:plan.miner,modelHash:plan.modelHash,precision:plan.precision,measuredRoot:identity.measuredRoot,decodePolicyHash:identity.decodePolicyHash,enclaveKey:plan.enclaveKey,identityHash:plan.identityHash,escrowRaw:plan.escrowRaw,approvedMaxRaw:String(BigInt(plan.escrowRaw)+BigInt(plan.feeCapRaw)),approvedMultiplierRaw:'50000000000000000000',endpoint:new URL(plan.endpoint).href,model:plan.model,registryModel:identity.registryModel,registryVersion:identity.registryVersion,promptHash:'0x'+createHash('sha256').update(prompt).digest('hex'),maxTokens:64,maxDurationSeconds:1200,maxDurationBlocksRaw:plan.durationBlocks,pricePerGnRaw:'10',offerNonceRaw:plan.nonce,offerMessageHash:offerHash,offerExpiryBlockRaw:plan.expiry,pricingExpiresAtMs:now+60000,approvedAtMs:now-1000,expiresAtMs:now+30000};
   const requestBodies=[];
   globalThis.fetch=async (_url,options)=>{
     if(options.body)requestBodies.push(options.body);
     const req=new Request('https://console.example/api/flop/inference/session',{...options,headers:{...options.headers,origin:'https://console.example'}});
-    return options.method==='POST'?POST(req):options.method==='DELETE'?DELETE(req):GET(req);
+    const response=await (options.method==='POST'?POST(req):options.method==='DELETE'?DELETE(req):GET(req));
+    if(tamper && options.method!=='POST' && options.method!=='DELETE' && response.ok){
+      const data=await response.clone().json();
+      if(data.evidenceRequest){data.evidenceRequest.evidence.receipt.output='0x00';return Response.json(data);}
+    }
+    return response;
   };
   setMockAdaptersForTests({sdkFactory:async()=>f.sdk,http:f.http,now:()=>f.control.clock});
-  let recoveryBeforeSigning=false;
-  setBrowserSignerForTests(async (approved,payload,_offer,pass,record)=>{
-    assert.equal(payload.method,'0x0102');
-    const channel=hash('f');
-    await saveRecovery(record.address,channel,'prepared',pass,{synthetic:true,approvalId:approved.approvalId});
-    assert.deepEqual(await readRecovery(record.address,channel,'prepared',pass),{synthetic:true,approvalId:approved.approvalId});
-    await consumeInferenceApproval(approved);
-    recoveryBeforeSigning=true;
-    const signature=await withUnlockedWallet(record,pass,async pair=>'0x01'+u8aToHex(pair.sign(new TextEncoder().encode('synthetic mock extrinsic'))).slice(2));
-    return {signature,recoveryPersisted:true,approvalConsumed:true};
-  });
-  const result=await runBrowserInferenceSession({approval,plan,signedOffer:plan.signedOffer,prompt,password,wallet});
+  const head=hash('3'), mockPayload=new TextEncoder().encode('synthetic mock extrinsic');
+  const codec=value=>({toHex:()=>typeof value==='string'?value:u8aToHex(value),toString:()=>String(value)});
+  const browserApi={genesisHash:{toHex:()=>approval.genesisHash},runtimeVersion:{specVersion:1,transactionVersion:1},extrinsicVersion:4,
+    registry:{signedExtensions:['CheckNonce'],createType:(kind)=>{
+      if(kind==='Call'){
+        const opened=f.control.lastOpen;
+        return {toHex:()=> '0x0102',section:'computeChannel',method:'openChannelWithProfiledOffer',args:[codec('0x0102'),codec(opened.minerSignature),codec(opened.measuredRoot),codec(opened.decodePolicyHash),codec(opened.agentKey),codec(opened.escrow),codec(opened.agentSignature),codec('Standard'),codec('1')]};
+      }
+      if(kind==='ExtrinsicEra')return {isMortalEra:true,asMortalEra:{birth:()=>90,death:()=>200}};
+      if(kind==='ExtrinsicPayload')return {sign:pair=>({signature:'0x01'+u8aToHex(pair.sign(mockPayload)).slice(2)})};
+      return codec('0x0102');
+    }},
+    rpc:{system:{health:async()=>({isSyncing:{isFalse:true}}),accountNextIndex:async()=>3},chain:{getHeader:async()=>({hash:{toHex:()=>head},number:100}),getFinalizedHead:async()=>({toHex:()=>head}),getBlockHash:async()=>({toHex:()=>head})}},
+    at:async()=>({query:{computeChannel:{channels:async()=>({isSome:false}),usedOfferNonces:async()=>({isSome:false})}}}),
+    query:{system:{account:async()=>f.account},transactionPayment:{nextFeeMultiplier:async()=> '1750000000000000000'}},
+    consts:{balances:{existentialDeposit:'10000000000000000'}},tx:()=>({paymentInfo:async()=>({partialFee:'20000000000000000'})})};
+  setBrowserChainForTests(browserApi);
+  f.control.beforeMockAck=async()=>{
+    const evidence=await readRecovery(wallet.address,f.channel,'verified',password);
+    assert.equal(evidence.reply,'verified reply');
+    assert.equal(evidence.prompt,prompt);
+    assert.equal([...values.values()].some(value=>value.includes(prompt)),false);
+    assert.equal(evidence.claim.channelId,f.channel);
+    const prepared=await readRecovery(wallet.address,f.channel,'prepared',password);
+    const {receipt,claim}=evidence, cc=realSdk.computeChannel;
+    assert.equal(cc.verifyEnclaveLeaf(hexToU8a(approval.enclaveKey),receipt.leafVersion,hexToU8a(f.channel),receipt.turnIndex,hexToU8a(receipt.hIn),hexToU8a(receipt.hOut),BigInt(receipt.gN),hexToU8a(receipt.decodePolicyHash),BigInt(receipt.minerRecvMs),BigInt(receipt.minerDoneMs),BigInt(receipt.latencyMs),hexToU8a(receipt.enclaveSig)),true);
+    assert.equal(cc.verifyReceipt(hexToU8a(prepared.agentKey),hexToU8a(f.channel),hexToU8a(claim.finalRoot),BigInt(claim.aggregateGn),BigInt(claim.payable),hexToU8a(claim.agentReceiptSig)),true);
+    const changed=structuredClone(evidence);changed.receipt.output='0x00';
+    await assert.rejects(assertEvidenceCryptography(approval,plan,prompt,prepared,changed),/EVIDENCE_OUTPUT_MISMATCH/);
+    const forged=structuredClone(evidence);forged.claim.agentReceiptSig='0x'+'00'.repeat(64);
+    await assert.rejects(assertEvidenceCryptography(approval,plan,prompt,prepared,forged),/EVIDENCE_CLAIM_SIGNATURE_INVALID/);
+    await assert.rejects(assertEvidenceCryptography(approval,plan,'changed prompt',prepared,evidence),/EVIDENCE_PROMPT_MISMATCH/);
+  };
+  if (tamper) {
+    await assert.rejects(runBrowserInferenceSession({approval,plan,signedOffer,prompt,password,wallet}),/EVIDENCE_OUTPUT_MISMATCH/);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.control.ackCalls??0,0);
+    assert.equal(await readRecovery(wallet.address,f.channel,'verified',password),null);
+    return;
+  }
+  const result=await runBrowserInferenceSession({approval,plan,signedOffer,prompt,password,wallet});
   assert.equal(result.reply,'verified reply');
-  assert.equal(result.channel,hash('f'));
-  assert.equal(recoveryBeforeSigning,true);
+  assert.equal(result.channel,f.channel);
+  const terminal=await readRecovery(wallet.address,f.channel,'terminal',password);
+  assert.equal(terminal.settleTx,hash('1'));
+  assert.equal(terminal.chainVerified,false);
+  assert.equal(terminal.voucherVerified,false);
+  assert.equal(signatureVerify(mockPayload,f.control.lastSignature.signature,wallet.address).isValid,true);
+  const prepared=await readRecovery(wallet.address,f.channel,'prepared',password);
+  assert.equal(prepared.approvalId,approval.approvalId);
   assert.equal(f.control.openCalls,1);
+  assert.equal(f.control.ackCalls,1);
   assert.equal(requestBodies.join('').includes(password),false);
   assert.equal(requestBodies.join('').includes(JSON.stringify(wallet.keystore)),false);
-});
+}
+
+test('synthetic selected offer flows through browser, HTTP, V2 SDK runner and verified mock reply', t => scenario(t));
+test('tampered receipt is rejected before encrypted evidence and ACK', t => scenario(t,true));

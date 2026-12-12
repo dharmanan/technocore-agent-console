@@ -7,7 +7,11 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { Keyring } from '@polkadot/keyring';
 import { cryptoWaitReady, encodeAddress, decodeAddress } from '@polkadot/util-crypto';
+import { u8aToHex } from '@polkadot/util';
+import { loadVerifiedSdk } from '../../lib/flop/sdk-loader.mjs';
 await cryptoWaitReady();
+const realSdk = await loadVerifiedSdk();
+const cc = realSdk.computeChannel;
 import { createSignedSession, resolvePinnedIdentity, withCandidateDeadline, firstVerified } from '../../lib/flop/v2/signed-session.mjs';
 import { INDEXERS, CATALOG, AD_PATH } from '../../lib/flop/miner-registry.mjs';
 import guard from '../../lib/flop/v2/signed-guard.cjs';
@@ -20,23 +24,29 @@ const hex = byte => '0x' + byte.repeat(64);
 const bytes = value => Buffer.from(value.slice(2), 'hex');
 const starter = '900000000000000000';
 const regular = '3500000000000000000';
-const pair = new Keyring({type:'sr25519',ss58Format:42}).addFromSeed(new Uint8Array(32).fill(77));
-const addr = pair.address, miner = encodeAddress(bytes(hex('b')),42), enclave = hex('c'), modelHash = hex('d'), identityHash = hex('e');
-const channel = hex('f'), tx = hex('1'), endpoint = 'https://new-operator.example';
+const minerKey=cc.SessionKey.fromSeed(bytes(hex('b'))), enclaveKey=cc.SessionKey.fromSeed(bytes(hex('c')));
+const miner = encodeAddress(minerKey.publicKey,42), enclave = u8aToHex(enclaveKey.publicKey), modelHash = hex('d'), identityHash = hex('e');
+const tx = hex('1'), endpoint = 'https://new-operator.example';
+let fixtureNumber=0;
 const model = 'qwen/test';
 
 export function fixture(t) {
+  const pair = new Keyring({type:'sr25519',ss58Format:42}).addFromSeed(new Uint8Array(32).fill(77 + fixtureNumber++));
+  const addr=pair.address;
+  const channel=u8aToHex(cc.channelIdV1(bytes(common.GENESIS),decodeAddress(addr),decodeAddress(miner),2n));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flop-offline-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'wallet.json'), JSON.stringify({ address: addr }), { mode: 0o600 });
   const issued = Date.now();
-  const ad = { endpoint, account_id: hex('b'), enclave_key: enclave, model_identity_hash: identityHash,
+  const ad = { endpoint, account_id: u8aToHex(minerKey.publicKey), enclave_key: enclave, model_identity_hash: identityHash,
     issued_at_ms: issued, valid: true };
-  const offer = (nonce, minEscrow, valid = true) => ({
-    endpoint, minerSignature: '0x' + (valid ? '01' : '02').repeat(64),
-    offer: { miner, enclaveKey: enclave, modelHash, precision: 2, nonce: String(nonce), expiry: '1000',
-      minEscrow: String(minEscrow), maxDuration: '1200', maxTurns: 1, feeProfile: 1, forward: null },
-  });
+  const offer = (nonce, minEscrow, valid = true) => {
+    const terms={miner,enclaveKey:bytes(enclave),modelHash:bytes(modelHash),precision:2,nonce:BigInt(nonce),expiry:1000n,
+      minEscrow:BigInt(minEscrow),maxDuration:1200n,maxTurns:1,reattestEvery:1,capacityHint:1,feeProfile:1};
+    const signature=cc.signSessionOffer(bytes(common.GENESIS),terms,minerKey).minerSignature;
+    if (!valid) signature[0]^=1;
+    return {endpoint,minerSignature:u8aToHex(signature),offer:{...guard.canonical(terms),forward:null}};
+  };
   const rows = {
     invalid: offer(1, '1', false),
     starter: offer(2, starter),
@@ -120,8 +130,8 @@ export function fixture(t) {
     verifyMinerEndpointAd: ad => ad.valid === true ? { account_id: ad.account_id, endpoint: ad.endpoint,
       enclave_key: ad.enclave_key, model_identity_hash: ad.model_identity_hash } : null,
     modelIdentityHash: () => bytes(identityHash),
-    sessionOfferMessage: (_genesis, offer) => Buffer.from(JSON.stringify(guard.canonical(offer))),
-    verify: (_account, _message, signature) => signature[0] === 1,
+    sessionOfferMessage: realSdk.sessionOfferMessage,
+    verify: realSdk.verify,
     offerFromRow: decodeOffer, newSessionOfferFeeProfile: async () => 1, channelIdV1: () => bytes(channel),
     readMinerCapacity: async (_api, _miner, hash) => {
       assert.equal(hash, hex('3'));
@@ -147,7 +157,7 @@ export function fixture(t) {
         return identity;
       }, minerCalibrated: async () => !control.noCalibration,
         chain: { forceOpen: assert.fail, openChannelWithOffer: async () => {
-          if (signer.signer) await signer.signer.signPayload({address:addr,genesisHash:common.GENESIS,method:'0x0102'});
+          if (signer.signer) control.lastSignature=await signer.signer.signPayload({address:addr,genesisHash:common.GENESIS,method:'0x0102',specVersion:'1',transactionVersion:'1',tip:'0',signedExtensions:['CheckNonce'],version:4,era:'0x0500',blockHash:hex('3'),blockNumber:'100',nonce:'3'});
           else signer.sign(Buffer.from('mock signing payload'));
           control.openCalls++;
           if (control.duringOpen) throw Error('submission outcome unknown');
@@ -179,9 +189,12 @@ export function fixture(t) {
     runDirectSession: async (opts, rt) => {
       const [signed] = await rt.offers(identity);
       await assert.rejects(rt.chain.forceOpen(), /disabled/);
+      const key=cc.SessionKey.fromSeed(bytes(hex('4')));
       const open = { agent: addr, offer: signed.offer, minerSignature: signed.minerSignature,
         measuredRoot: identity.measuredRoot, decodePolicyHash: identity.decodePolicyHash,
-        agentKey: new Uint8Array(32), escrow: opts.maxFlop, agentSignature: new Uint8Array(64) };
+        agentKey: key.publicKey, escrow: opts.maxFlop, settlementClass:'Standard' };
+      open.agentSignature=cc.signOfferAcceptance(bytes(common.GENESIS),open,key);
+      control.lastOpen=open;
       const [method, call] = sdk.offerOpenCall(open);
       if (control.fillCapacityOnOpen)
         control.capacityFullBeforeOpen = true;
@@ -193,7 +206,24 @@ export function fixture(t) {
         const response = await control.fetch(endpoint + '/session/open', { method: 'POST' });
         throw Error('/session/open -> ' + response.status);
       }
-      await opts.onVerified({ output: Buffer.from('verified reply') }, { channelId: bytes(channel) });
+      const modelIdentity={...identity,backendModelName:'backend-test'};
+      const transport={
+        async serveTurn(input) {
+          const now=BigInt(Date.now()), output=Buffer.from('verified reply'), hIn=cc.blake2_256(input);
+          const hOut=cc.turnEvidenceHash(output,5n,2n,'stop',modelIdentity), gn=5n;
+          const leaf=cc.transcriptLeafV2(bytes(channel),0,hIn,hOut,gn,identity.decodePolicyHash,now,now,0n);
+          return {leafVersion:'V2',turnIndex:0,hIn,hOut,output,gN:gn,decodePolicyHash:identity.decodePolicyHash,
+            promptTokens:5n,completionTokens:2n,finishReason:'stop',modelIdentity,
+            minerRecvMs:now,minerDoneMs:now,latencyMs:0n,enclaveSig:enclaveKey.sign(leaf),runningRoot:new cc.MerkleAccumulator().push(leaf)};
+        },
+        async recordAck(){await control.beforeMockAck?.();control.ackCalls=(control.ackCalls??0)+1;},
+        async recordCheckpoint() {},
+      };
+      const session=cc.ChannelSession.fromOpenChannel({chain:{},transport,enclaveKey:enclaveKey.publicKey,agentKey:key,
+        measuredRoot:identity.measuredRoot,modelIdentity,basePerTurn:1n,maxUnackedGn:100n},
+        {channelId:bytes(channel),decodePolicyHash:identity.decodePolicyHash,escrow:opts.maxFlop,pricePerGn:1n});
+      await session.chatTurn({version:'flop.chat-turn.v1',model:opts.model,messages:[{role:'user',content:opts.prompt}],max_tokens:64},
+        undefined, async receipt=>opts.onVerified(receipt,session.forceSettlement()));
       return { channelId: bytes(channel), settleTx: tx, settlement: { cooperative: true } };
     },
     decodeTextTurnOutput: value => value,
@@ -277,5 +307,5 @@ export function fixture(t) {
     control.fetch = w.fetch;
     return w;
   };
-  return { dir, worker, control, rows, account, at, ad, sdk, http, pair };
+  return { dir, worker, control, rows, account, at, ad, sdk, http, pair, channel, api };
 }

@@ -2,9 +2,9 @@ import { decodeAddress, encodeAddress } from "@polkadot/util-crypto";
 import { u8aToHex } from "@polkadot/util";
 import { parseRawAmount } from "./payment-guard";
 import type { InferenceApproval } from "./inference-approval";
-import type { assertApprovedForceOpen } from "./force-open-guard";
+import type { assertSignedOpenCryptography } from "./signed-open-call";
 
-type ApprovedOpen = ReturnType<typeof assertApprovedForceOpen>;
+type ApprovedOpen = Awaited<ReturnType<typeof assertSignedOpenCryptography>>;
 
 export type FinalizedChannel = {
   state: string;
@@ -35,6 +35,9 @@ export function assertFinalizedChannel(
   finalizedBlock: bigint,
   approvedPricePerGnRaw: string
 ) {
+  if (open.minerSignatureVerified !== true || open.agentSignatureVerified !== true) {
+    throw new Error("CHANNEL_OPEN_UNVERIFIED");
+  }
   if (
     approval.approvalId !== open.approvalId ||
     approval.genesisHash !== open.genesisHash ||

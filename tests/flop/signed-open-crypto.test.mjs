@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { encodeAddress } from '@polkadot/util-crypto';
+import { loadVerifiedSdk } from '../../lib/flop/sdk-loader.mjs';
+import { assertSignedOpenCryptography } from '../../lib/flop/inference/signed-open-call.ts';
+const sdk=await loadVerifiedSdk(), cc=sdk.computeChannel;
+const bytes=n=>new Uint8Array(32).fill(n), hex=b=>'0x'+Buffer.from(b).toString('hex');
+const genesis=Buffer.from('918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800','hex');
+const minerKey=cc.SessionKey.fromSeed(bytes(7)), agentKey=cc.SessionKey.fromSeed(bytes(8));
+const wallet=encodeAddress(bytes(1),42), miner=encodeAddress(minerKey.publicKey,42);
+const offer={miner,modelHash:bytes(0xbb),precision:1,enclaveKey:bytes(0xee),minEscrow:500n,maxTurns:1,maxDuration:600n,reattestEvery:1,capacityHint:1,expiry:2000000n,nonce:123n,feeProfile:1};
+const signed=cc.signSessionOffer(genesis,offer,minerKey);
+const acceptance={agent:wallet,offer,measuredRoot:bytes(0xcc),decodePolicyHash:bytes(0xdd),agentKey:agentKey.publicKey,escrow:800n,settlementClass:'Standard'};
+const agentSignature=cc.signOfferAcceptance(genesis,acceptance,agentKey);
+const h=n=>'0x'+n.repeat(64), now=Date.now();
+const approval={approvalId:h('a'),genesisHash:hex(genesis),wallet,miner,modelHash:hex(offer.modelHash),precision:1,measuredRoot:hex(acceptance.measuredRoot),decodePolicyHash:hex(acceptance.decodePolicyHash),enclaveKey:hex(offer.enclaveKey),identityHash:h('f'),escrowRaw:'800',approvedMaxRaw:'900',approvedMultiplierRaw:'50000000000000000000',endpoint:'https://miner.example/',model:'model',registryModel:'registry',registryVersion:'1',promptHash:h('9'),maxTokens:64,maxDurationSeconds:600,maxDurationBlocksRaw:'600',pricePerGnRaw:'10',offerNonceRaw:'123',offerMessageHash:'0x'+createHash('sha256').update(sdk.sessionOfferMessage(genesis,offer)).digest('hex'),offerExpiryBlockRaw:'2000000',pricingExpiresAtMs:now+60000,approvedAtMs:now-1000,expiresAtMs:now+30000};
+const type=x=>({toHex:()=>typeof x==='string'?x:hex(x),toString:()=>String(x)});
+function api(signature=agentSignature){const args=[type('0x0102'),type(signed.minerSignature),type(acceptance.measuredRoot),type(acceptance.decodePolicyHash),type(agentKey.publicKey),type('800'),type(signature),type('Standard'),type('1')];return {genesisHash:{toHex:()=>hex(genesis)},registry:{createType:(kind)=>kind==='Call'?{toHex:()=> '0x1234',section:'computeChannel',method:'openChannelWithProfiledOffer',args}:type('0x0102')}};}
+test('real SDK verifies synthetic miner offer and agent acceptance',async()=>{const result=await assertSignedOpenCryptography(api(),approval,'0x1234',signed);assert.equal(result.minerSignatureVerified,true);assert.equal(result.agentSignatureVerified,true);assert.equal(result.paymentReady,false)});
+test('real SDK rejects a modified miner signature and agent acceptance',async()=>{const bad=structuredClone(signed);bad.minerSignature[0]^=1;await assert.rejects(assertSignedOpenCryptography(api(),approval,'0x1234',bad),/MINER_SIGNATURE_INVALID/);const altered=Uint8Array.from(agentSignature);altered[0]^=1;await assert.rejects(assertSignedOpenCryptography(api(altered),approval,'0x1234',signed),/AGENT_ACCEPTANCE_SIGNATURE_INVALID/)});
