@@ -49,7 +49,8 @@ export async function POST(request: Request) {
     // Wallet ownership and durable multi-instance state are prerequisites for
     // publishing sessions. Until then an anonymous caller could reserve any
     // wallet or exhaust the process-wide session limit.
-    if (process.env.NODE_ENV !== "test") {
+    if (process.env.NODE_ENV !== "test" &&
+        !(process.env.FLOP_TESTNET_ACCEPTANCE === "1" && process.env.VERCEL !== "1")) {
       return response({ status: "session_disabled" }, 503);
     }
     if (body.action === "challenge" && Object.keys(body).length === 2 && typeof body.wallet === "string" && body.wallet.length <= 128) {

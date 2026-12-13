@@ -116,6 +116,8 @@ type InferenceQuote = {
   normalAffordable?: boolean;
   capacityStatus?: "available" | "unavailable" | "unverified";
   economicStatus?: string;
+  pricing?: { flopPerGn: string; expiresAt: string } | null;
+  operatorPricing?: { operatorMinimumRaw?: string | null };
   durationSeconds?: number;
   checkedAt?: string;
   plan?: Record<string, unknown>;
@@ -570,8 +572,41 @@ export default function FlopPage() {
     } finally { setRecoveryPassword(""); setRecoveryBusy(false); }
   }
 
-  async function runSelectedInference(offer: Offer) {
-    if (process.env.NODE_ENV !== "test" || !selectedMiner || !quote?.ok || !quote.plan || !offer.pricing) return;
+  const inferenceAcceptanceEnabled = process.env.NODE_ENV === "test" ||
+    process.env.NEXT_PUBLIC_FLOP_TESTNET_ACCEPTANCE === "1";
+
+  function quoteIssue(): string | null {
+    if (!quote?.ok || !quote.plan) return "quote_missing";
+    const now = Date.now();
+    if (!(Date.parse(quote.checkedAt ?? "") + 60000 > now)) return "quote_expired";
+    if (quote.capacityStatus !== "available") return "capacity_unavailable";
+    if (quote.economicStatus !== "operator-checked") return "operator_unverified";
+    if (!quote.pricing || !(Date.parse(quote.pricing.expiresAt) > now)) return "pricing_expired";
+    const values = [quote.escrowRaw, quote.feeCapRaw, quote.spendableRaw, quote.operatorPricing?.operatorMinimumRaw];
+    if (!values.every(v => typeof v === "string" && /^[0-9]{1,39}$/.test(v))) return "quote_incomplete";
+    if (BigInt(values[0]!) < BigInt(values[3]!)) return "operator_minimum";
+    if (quote.normalAffordable !== true || BigInt(values[0]!) + BigInt(values[1]!) > BigInt(values[2]!)) return "insufficient_balance";
+    return null;
+  }
+
+  function quoteMessage() {
+    const messages: Record<string, [string,string]> = {
+      quote_missing: ["Teklif bekleniyor.", "Waiting for quote."],
+      quote_expired: ["Teklifin süresi doldu. Yeniden hesaplayın.", "Quote expired. Recalculate."],
+      capacity_unavailable: ["Miner kapasitesi uygun değil.", "Miner capacity unavailable."],
+      operator_unverified: ["Operatör ödeme koşulları doğrulanamadı.", "Operator payment conditions unverified."],
+      pricing_expired: ["Model fiyatı güncellenmeli. Yeniden hesaplayın.", "Model price expired. Recalculate."],
+      quote_incomplete: ["Teklif verileri eksik.", "Quote incomplete."],
+      operator_minimum: ["Teminat operatör minimumunun altında.", "Escrow below operator minimum."],
+      insufficient_balance: ["Azami açılış maliyeti için bakiye yetersiz.", "Insufficient balance for maximum opening cost."]
+    };
+    const issue = quoteIssue();
+    return issue ? messages[issue][lang === "tr" ? 0 : 1] :
+      (lang === "tr" ? "Teklif onaya uygun." : "Quote eligible for approval.");
+  }
+
+  async function runSelectedInference(_offer: Offer) {
+    if (!inferenceAcceptanceEnabled || sessionBusy || quoteIssue() || !selectedMiner || !quote?.ok || !quote.plan || !quote.pricing) return;
     setSessionBusy(true);
     setSessionError("");
     setSessionReply("");
@@ -583,10 +618,10 @@ export default function FlopPage() {
       const signed = offerFromRow(plan.signedOffer as Parameters<typeof offerFromRow>[0]);
       if (signed.offer.forward === null) signed.offer.forward = undefined;
       const now = Date.now();
-      const priceExpiry = Date.parse(offer.pricing.expiresAt);
+      const priceExpiry = Date.parse(quote.pricing.expiresAt);
       const quoteExpiry = Date.parse(quote.checkedAt ?? "") + 60000;
       const expiresAt = Math.min(priceExpiry, quoteExpiry, now + 60000);
-      const price = offer.pricing.flopPerGn;
+      const price = quote.pricing.flopPerGn;
       if (!/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(price) || !Number.isSafeInteger(expiresAt) || expiresAt <= now) throw Error("QUOTE_EXPIRED");
       const [whole, fraction = ""] = price.split(".");
       const priceRaw = (BigInt(whole) * 10n ** 18n + BigInt(fraction.padEnd(18, "0"))).toString();
@@ -1943,11 +1978,448 @@ export default function FlopPage() {
           </div>
         )}
 
-        <div className={
-          selectedMiner
-            ? "flopTableWrap flopTableWrapExpanded"
-            : "flopTableWrap"
-        }>
+{selectedMiner && (
+                      <div className="flopInlineInferenceRow">
+                          <div className="flopInlineInference">
+                            <div className="flopInlineHeader">
+                              <h3>Inference</h3>
+                              <button
+                                type="button"
+                                className="flopSelectMiner"
+                                onClick={() => {
+                                  setSelectedMiner(null);
+                                  setReviewOpen(false);
+                                  setQuote(null);
+                                  setQuoteBusy(false);
+                                }}
+                              >
+                                {lang === "tr" ? "Kapat" : "Close"}
+                              </button>
+                            </div>
+
+                            <strong>{(quote?.ok ? quote.model : null) ?? selectedMiner.offer.model ??
+                              (lang === "tr"
+                                ? "Model doğrulaması bekliyor"
+                                : "Model verification pending")}
+                            </strong>
+
+                            <small style={{display:"block"}}>{selectedMiner.miner.endpoint}</small>
+                            <small style={{display:"block",overflowWrap:"anywhere"}}>{ss58Address(selectedMiner.miner.account)}</small>
+
+                            <small className="flopQuoteEstimateNotice">
+                              {quote?.ok
+                                ? (lang === "tr"
+                                  ? "Doğrulanmış maliyet anlık görüntüsü. Ödeme yetkisi değildir."
+                                  : "Verified cost snapshot. Not payment authorization.")
+                                : (lang === "tr"
+                                  ? "~ işaretli tutarlar listelenen son maliyet tahminleridir."
+                                  : "Amounts marked ~ are the latest listed cost estimates.")}
+                            </small>
+
+                            <div className="flopQuoteEligibility">
+                              {(() => {
+                                const live = quote?.ok ? { capacity: quote.capacityStatus, minimumRaw: quote.operatorPricing?.operatorMinimumRaw ?? "" } : liveOperatorStatus(selectedMiner.miner, selectedMiner.offer);
+
+                                const minimum = quote?.ok
+                                  ? quote.escrowRaw
+                                  : selectedMiner.offer.minEscrowRaw;
+
+                                const priceCompatible = live &&
+                                  /^[0-9]+$/.test(live.minimumRaw) && typeof minimum === "string" &&
+                                  /^[0-9]+$/.test(minimum) &&
+                                  BigInt(minimum) >= BigInt(live.minimumRaw);
+
+                                return (
+                                  <>
+                                    <span className={
+                                      live?.capacity === "available"
+                                        ? "flopVerified" : "flopWarning"
+                                    }>
+                                      {lang === "tr"
+                                        ? "Operatör kapasitesi: "
+                                        : "Operator capacity: "}
+                                      {live?.capacity === "available"
+                                        ? (lang === "tr"
+                                          ? "Uygun" : "Available")
+                                        : live?.capacity === "unavailable"
+                                          ? (lang === "tr"
+                                            ? "Uygun değil" : "Unavailable")
+                                          : (lang === "tr"
+                                            ? "Doğrulanmadı" : "Unverified")}
+                                    </span>
+
+                                    <span className={
+                                      priceCompatible
+                                        ? "flopVerified" : "flopWarning"
+                                    }>
+                                      {lang === "tr"
+                                        ? "Ekonomik uygunluk: "
+                                        : "Economic eligibility: "}
+                                      {!live
+                                        ? (lang === "tr"
+                                          ? "Doğrulanmadı" : "Unverified")
+                                        : priceCompatible
+                                          ? (lang === "tr"
+                                            ? "Operatör fiyatı uyumlu"
+                                            : "Operator price compatible")
+                                          : (lang === "tr"
+                                            ? "Operatör minimumu: "
+                                            : "Operator minimum: ") +
+                                            quoteFlop(live.minimumRaw)}
+                                    </span>
+                                  </>
+                                );
+                              })()}
+
+                              <span className={
+                                feeStateCurrent && !feeGuardBlocked
+                                  ? "flopVerified"
+                                  : "flopWarning"
+                              }>
+                                {lang === "tr"
+                                  ? "SDK ücret kontrolü: "
+                                  : "SDK fee guard: "}
+                                {!feeStateCurrent
+                                  ? (lang === "tr"
+                                    ? "Doğrulanmadı"
+                                    : "Unverified")
+                                  : feeGuardBlocked
+                                    ? (lang === "tr"
+                                      ? "Ödeme engelli"
+                                      : "Payment blocked")
+                                    : (lang === "tr"
+                                      ? "Sınır içinde"
+                                      : "Within threshold")}
+                              </span>
+                            </div>
+
+                            <div className="flopSimpleCost">
+                              <small>
+                                {lang === "tr"
+                                  ? "Inference maliyeti"
+                                  : "Inference cost"}
+                              </small>
+
+                              <div className="flopSimpleCostTotal">
+                                {quote?.ok
+                                  ? quoteFlop(quote.normalTotalRaw)
+                                  : lastKnownListingTotal(selectedMiner.offer) !== null
+                                    ? "~ " + quoteFlop(String(
+                                        lastKnownListingTotal(selectedMiner.offer)
+                                      ))
+                                    : "—"}
+                              </div>
+
+                              <div className="flopSimpleCostFacts">
+                                {[
+                                  [
+                                    lang === "tr"
+                                      ? "Minimum teminat"
+                                      : "Minimum escrow",
+                                    quoteFlop(quote?.ok
+                                      ? quote.escrowRaw
+                                      : selectedMiner.offer.minEscrowRaw)
+                                  ],
+                                  [
+                                    lang === "tr"
+                                      ? "Ağ işlem ücreti"
+                                      : "Network transaction fee",
+                                    quote?.ok
+                                      ? quoteFlop(quote.openingFeeRaw)
+                                      : lastKnownListingTotal(selectedMiner.offer) !== null
+                                        ? "~ " + quoteFlop(
+                                            selectedMiner.offer.listingCost?.openingFeeRaw
+                                          )
+                                        : "—"
+                                  ],
+                                  [
+                                    lang === "tr"
+                                      ? "Harcanabilir bakiyeniz"
+                                      : "Your spendable balance",
+                                    quoteFlop(
+                                      quote?.ok ? quote.spendableRaw : walletSpendable?.raw
+                                    )
+                                  ],
+                                  [
+                                    lang === "tr"
+                                      ? "Gereken ek bakiye"
+                                      : "Additional balance needed",
+                                    quote?.ok ? quoteFlop(quote.missingNormalBalanceRaw) : walletSpendable
+                                      ? (() => {
+                                          const total = quote?.ok &&
+                                            quote.normalTotalRaw
+                                            ? BigInt(quote.normalTotalRaw)
+                                            : lastKnownListingTotal(selectedMiner.offer);
+
+                                          if (total === null) return "—";
+
+                                          const balance = BigInt(
+                                            walletSpendable.raw
+                                          );
+
+                                          return (quote?.ok ? "" : "~ ") +
+                                            quoteFlop(String(
+                                              total > balance
+                                                ? total - balance : 0n
+                                            ));
+                                        })()
+                                      : "—"
+                                  ]
+                                ].map(([label, value]) => (
+                                  <div key={label}>
+                                    <span>{label}</span>
+                                    <strong>{value}</strong>
+                                  </div>
+                                ))}
+                              </div>
+
+                              <div className="flopSimpleCostWarning">{quoteMessage()}</div>
+
+                              <small className="flopSimpleCostNote">
+                                {lang === "tr"
+                                  ? "Olası kurtarma işlemleri ve ek ücretler, ödeme onayından önce ayrı olarak açıklanır."
+                                  : "Potential recovery operations and additional fees are explained separately before payment approval."}
+                              </small>
+
+
+                            </div>
+
+                            <div
+                              className="flopQuoteFeedback"
+                              role="status"
+                              aria-live="polite"
+                            >
+                              {quoteBusy ? (
+                                <>
+                                  <span
+                                    className="flopQuoteSpinner"
+                                    aria-hidden="true"
+                                  />
+                                  <div>
+                                    <strong>
+                                      {lang === "tr"
+                                        ? "Güncel maliyet hesaplanıyor"
+                                        : "Calculating current quote"}
+                                      {" · "}{quoteElapsed}s
+                                    </strong>
+                                    <small>
+                                      {lang === "tr"
+                                        ? "İmzalı teklif ve ağ ücretleri sorgulanıyor."
+                                        : "Checking signed offers and network fees."}
+                                    </small>
+                                  </div>
+                                </>
+                              ) : (
+                                <strong>
+                                  {quote?.ok
+                                    ? (lang === "tr"
+                                      ? "Maliyet hesaplandı."
+                                      : "Quote calculated.")
+                                    : quote?.status === "quote_busy"
+                                      ? (lang === "tr"
+                                        ? "Başka bir maliyet sorgusu devam ediyor. Tekrar deneyin."
+                                        : "Another quote is running. Please retry.")
+                                    : quote?.status === "wallet_required"
+                                      ? (lang === "tr"
+                                        ? "Önce cüzdan oluşturun veya yükleyin."
+                                        : "Create or import a wallet first.")
+                                    : quote?.status === "selected_offer_changed"
+                                      ? (lang === "tr"
+                                        ? "Seçilen teklif değişti. Yeniden hesaplayın."
+                                        : "Selected offer changed. Recalculate.")
+                                    : quote?.status === "miner_capacity_unavailable"
+                                      ? (lang === "tr"
+                                        ? "Miner kapasitesi şu anda dolu veya uygun değil. Listelenen maliyet tahminini inceleyebilirsiniz."
+                                        : "Miner capacity is currently full or incompatible. Listed cost estimates remain available.")
+                                    : quote?.status === "miner_capacity_unverified"
+                                      ? (lang === "tr"
+                                        ? "Miner kapasitesi doğrulanamadı. Ödeme kapalı."
+                                        : "Miner capacity could not be verified. Payment disabled.")
+                                    : quote?.status === "model_unmatched"
+                                      ? (lang === "tr"
+                                        ? "Model eşleşmesi doğrulanamadı."
+                                        : "Model matching could not be verified.")
+                                    : (lang === "tr"
+                                      ? "Güncel teklif veya ağ ücretleri doğrulanamadı."
+                                      : "Current offer or network fees could not be verified.")}
+                                </strong>
+                              )}
+                            </div>
+                            <small>
+                              {lang === "tr"
+                                ? "Ödeme için güncel teklif ve açık onay gerekir."
+                                : "Payment requires a current quote and explicit approval."}
+                            </small>
+
+                            <button
+                              type="button"
+                              className="flopSelectMiner"
+                              disabled={quoteBusy}
+                              onClick={() => {
+                                setQuote(null);
+                                setQuoteBusy(true);
+                                const current = miners.find(m => m.account === selectedMiner.miner.account && m.endpoint === selectedMiner.miner.endpoint && m.enclaveKey === selectedMiner.miner.enclaveKey && m.identityHash === selectedMiner.miner.identityHash);
+                                const latest = current?.offers.find(o => o.modelHash === selectedMiner.offer.modelHash && o.precision === selectedMiner.offer.precision && o.nonce === selectedMiner.offer.nonce);
+                                setSelectedMiner({miner: current ?? selectedMiner.miner, offer: latest ?? selectedMiner.offer});
+                                setQuoteAttempt(n => n + 1);
+                              }}
+                            >
+                              {lang === "tr"
+                                ? "Yeniden hesapla"
+                                : "Recalculate"}
+                            </button>
+
+                            <div className="flopPromptPanel">
+                              <label htmlFor="flopInferencePrompt">
+                                {lang === "tr"
+                                  ? "Modele gönderilecek mesaj"
+                                  : "Prompt"}
+                              </label>
+
+                              <textarea
+                                id="flopInferencePrompt"
+                                value={prompt}
+                                rows={4}
+                                placeholder={lang === "tr"
+                                  ? "Mesajınızı yazın..."
+                                  : "Enter your prompt..."}
+                                onChange={event => {
+                                  setPrompt(event.target.value);
+                                  setReviewOpen(false);
+                                }}
+                              />
+
+                              <div className="flopPromptMeta">
+                                <small>
+                                  {lang === "tr"
+                                    ? "Maksimum çıktı: 64 token"
+                                    : "Maximum output: 64 tokens"}
+                                </small>
+                                <small>
+                                  {lang === "tr"
+                                    ? "Kanal süresi: "
+                                    : "Channel duration: "}
+                                  {quote?.ok &&
+                                    Number.isSafeInteger(quote.durationSeconds) &&
+                                    Number(quote.durationSeconds) > 0
+                                    ? `${quote.durationSeconds} ${
+                                        lang === "tr" ? "saniye" : "seconds"
+                                      }`
+                                    : (lang === "tr"
+                                      ? "Doğrulama bekleniyor"
+                                      : "Verification pending")}
+                                </small>
+                              </div>
+
+                              <button
+                                type="button"
+                                className="flopReviewButton"
+                                disabled={
+                                  quoteBusy ||
+                                  quote?.ok !== true ||
+                                  !prompt.trim() ||
+                                  selectedMiner.offer.minEscrowRaw !==
+                                    selectedMiner.offer.minEscrowRaw
+                                }
+                                onClick={() => setReviewOpen(true)}
+                              >
+                                {lang === "tr"
+                                  ? "Ödeme detaylarını incele"
+                                  : "Review payment details"}
+                              </button>
+
+                              {reviewOpen &&
+                               quote?.ok &&
+                               !quoteBusy &&
+                               selectedMiner.offer.minEscrowRaw ===
+                                 selectedMiner.offer.minEscrowRaw && (
+                                <div className="flopPaymentReview">
+                                  <h3>
+                                    {lang === "tr"
+                                      ? "Ödeme incelemesi"
+                                      : "Payment review"}
+                                  </h3>
+
+                                  <small>{selectedMiner.miner.endpoint}</small>
+                                  <strong>{quote.model}</strong>
+
+                                  <small>
+                                    {lang === "tr"
+                                      ? "Teminat"
+                                      : "Escrow"}
+                                  </small>
+                                  <strong>
+                                    {quoteFlop(quote.escrowRaw, true)}
+                                  </strong>
+
+                                  <small>
+                                    {lang === "tr"
+                                      ? "Kanal açılışı için onaylanacak ücret sınırı"
+                                      : "Approved opening fee limit"}
+                                  </small>
+                                  <strong>
+                                    {quoteFlop(quote.feeCapRaw, true)}
+                                  </strong>
+
+                                  <small>
+                                    {lang === "tr"
+                                      ? "Onaylanacak azami açılış maliyeti"
+                                      : "Maximum approved opening cost"}
+                                  </small>
+                                  <strong>
+                                    {quoteFlop(quote.maximumSpendRaw, true)}
+                                  </strong>
+
+                                  <small>Prompt</small>
+                                  <pre className="flopPromptPreview">
+                                    {prompt}
+                                  </pre>
+
+                                  {inferenceAcceptanceEnabled && (
+                                    <label>
+                                      {lang === "tr" ? "Cüzdan şifresi" : "Wallet password"}
+                                      <input type="password" autoComplete="current-password" value={sessionPassword}
+                                        onChange={event => setSessionPassword(event.target.value)} />
+                                    </label>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className="flopReviewButton"
+                                    disabled={!inferenceAcceptanceEnabled || sessionBusy || !sessionPassword || !!quoteIssue()}
+                                    onClick={() => void runSelectedInference(selectedMiner.offer)}
+                                  >
+                                    {lang === "tr"
+                                      ? "Onayla ve çalıştır"
+                                      : "Approve and run"}
+                                  </button>
+
+                                  {sessionReply && <pre className="flopPromptPreview">{sessionReply}</pre>}
+                                  {sessionError && <small role="alert">{sessionError}</small>}
+
+                                  <small>
+                                    {lang === "tr"
+                                      ? (inferenceAcceptanceEnabled ? "İzole testnet kabul modu; gerçek testnet FLOP kullanılabilir." : "Gerçek ödeme kapalı.")
+                                      : (inferenceAcceptanceEnabled ? "Isolated testnet acceptance mode; real testnet FLOP may be spent." : "Real payments are disabled.")}
+                                  </small>
+
+                                  <button
+                                    type="button"
+                                    className="flopSelectMiner"
+                                    onClick={() => setReviewOpen(false)}
+                                  >
+                                    {lang === "tr"
+                                      ? "Geri dön"
+                                      : "Go back"}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                    )}
+
+        <div className="flopTableWrap">
           <table className="flopTable">
             <thead>
               <tr>
@@ -2219,460 +2691,6 @@ export default function FlopPage() {
 
 
 
-                    {isSelected && offer && (
-                      <tr className="flopInlineInferenceRow">
-                        <td colSpan={8}>
-                          <div className="flopInlineInference">
-                            <div className="flopInlineHeader">
-                              <h3>Inference</h3>
-                              <button
-                                type="button"
-                                className="flopSelectMiner"
-                                onClick={() => {
-                                  setSelectedMiner(null);
-                                  setReviewOpen(false);
-                                  setQuote(null);
-                                  setQuoteBusy(false);
-                                }}
-                              >
-                                {lang === "tr" ? "Kapat" : "Close"}
-                              </button>
-                            </div>
-
-                            <strong>{(quote?.ok ? quote.model : null) ?? offer.model ??
-                              (lang === "tr"
-                                ? "Model doğrulaması bekliyor"
-                                : "Model verification pending")}
-                            </strong>
-
-                            <small>{miner.endpoint}</small>
-                            <small>{ss58Address(miner.account)}</small>
-
-                            <small className="flopQuoteEstimateNotice">
-                              {quote?.ok
-                                ? (lang === "tr"
-                                  ? "Doğrulanmış maliyet anlık görüntüsü. Ödeme yetkisi değildir."
-                                  : "Verified cost snapshot. Not payment authorization.")
-                                : (lang === "tr"
-                                  ? "~ işaretli tutarlar listelenen son maliyet tahminleridir."
-                                  : "Amounts marked ~ are the latest listed cost estimates.")}
-                            </small>
-
-                            <div className="flopQuoteEligibility">
-                              {(() => {
-                                const live = liveOperatorStatus(miner, offer);
-
-                                const minimum = quote?.ok
-                                  ? quote.escrowRaw
-                                  : offer.minEscrowRaw;
-
-                                const priceCompatible = live &&
-                                  typeof minimum === "string" &&
-                                  /^[0-9]+$/.test(minimum) &&
-                                  BigInt(minimum) >= BigInt(live.minimumRaw);
-
-                                return (
-                                  <>
-                                    <span className={
-                                      live?.capacity === "available"
-                                        ? "flopVerified" : "flopWarning"
-                                    }>
-                                      {lang === "tr"
-                                        ? "Operatör kapasitesi: "
-                                        : "Operator capacity: "}
-                                      {live?.capacity === "available"
-                                        ? (lang === "tr"
-                                          ? "Uygun" : "Available")
-                                        : live?.capacity === "unavailable"
-                                          ? (lang === "tr"
-                                            ? "Uygun değil" : "Unavailable")
-                                          : (lang === "tr"
-                                            ? "Doğrulanmadı" : "Unverified")}
-                                    </span>
-
-                                    <span className={
-                                      priceCompatible
-                                        ? "flopVerified" : "flopWarning"
-                                    }>
-                                      {lang === "tr"
-                                        ? "Ekonomik uygunluk: "
-                                        : "Economic eligibility: "}
-                                      {!live
-                                        ? (lang === "tr"
-                                          ? "Doğrulanmadı" : "Unverified")
-                                        : priceCompatible
-                                          ? (lang === "tr"
-                                            ? "Operatör fiyatı uyumlu"
-                                            : "Operator price compatible")
-                                          : (lang === "tr"
-                                            ? "Operatör minimumu: "
-                                            : "Operator minimum: ") +
-                                            quoteFlop(live.minimumRaw) +
-                                            " FLOP"}
-                                    </span>
-                                  </>
-                                );
-                              })()}
-
-                              <span className={
-                                feeStateCurrent && !feeGuardBlocked
-                                  ? "flopVerified"
-                                  : "flopWarning"
-                              }>
-                                {lang === "tr"
-                                  ? "SDK ücret kontrolü: "
-                                  : "SDK fee guard: "}
-                                {!feeStateCurrent
-                                  ? (lang === "tr"
-                                    ? "Doğrulanmadı"
-                                    : "Unverified")
-                                  : feeGuardBlocked
-                                    ? (lang === "tr"
-                                      ? "Ödeme engelli"
-                                      : "Payment blocked")
-                                    : (lang === "tr"
-                                      ? "Sınır içinde"
-                                      : "Within threshold")}
-                              </span>
-                            </div>
-
-                            <div className="flopSimpleCost">
-                              <small>
-                                {lang === "tr"
-                                  ? "Inference maliyeti"
-                                  : "Inference cost"}
-                              </small>
-
-                              <div className="flopSimpleCostTotal">
-                                {quote?.ok
-                                  ? quoteFlop(quote.normalTotalRaw)
-                                  : lastKnownListingTotal(offer) !== null
-                                    ? "~ " + quoteFlop(String(
-                                        lastKnownListingTotal(offer)
-                                      ))
-                                    : "—"}
-                              </div>
-
-                              <div className="flopSimpleCostFacts">
-                                {[
-                                  [
-                                    lang === "tr"
-                                      ? "Minimum teminat"
-                                      : "Minimum escrow",
-                                    quoteFlop(quote?.ok
-                                      ? quote.escrowRaw
-                                      : offer.minEscrowRaw)
-                                  ],
-                                  [
-                                    lang === "tr"
-                                      ? "Ağ işlem ücreti"
-                                      : "Network transaction fee",
-                                    quote?.ok
-                                      ? quoteFlop(quote.openingFeeRaw)
-                                      : lastKnownListingTotal(offer) !== null
-                                        ? "~ " + quoteFlop(
-                                            offer.listingCost?.openingFeeRaw
-                                          )
-                                        : "—"
-                                  ],
-                                  [
-                                    lang === "tr"
-                                      ? "Harcanabilir bakiyeniz"
-                                      : "Your spendable balance",
-                                    quoteFlop(
-                                      walletSpendable?.raw
-                                    )
-                                  ],
-                                  [
-                                    lang === "tr"
-                                      ? "Gereken ek bakiye"
-                                      : "Additional balance needed",
-                                    walletSpendable
-                                      ? (() => {
-                                          const total = quote?.ok &&
-                                            quote.normalTotalRaw
-                                            ? BigInt(quote.normalTotalRaw)
-                                            : lastKnownListingTotal(offer);
-
-                                          if (total === null) return "—";
-
-                                          const balance = BigInt(
-                                            walletSpendable.raw
-                                          );
-
-                                          return (quote?.ok ? "" : "~ ") +
-                                            quoteFlop(String(
-                                              total > balance
-                                                ? total - balance : 0n
-                                            ));
-                                        })()
-                                      : "—"
-                                  ]
-                                ].map(([label, value]) => (
-                                  <div key={label}>
-                                    <span>{label}</span>
-                                    <strong>{value}</strong>
-                                  </div>
-                                ))}
-                              </div>
-
-                              <div className="flopSimpleCostWarning">
-                                {feeGuardBlocked
-                                  ? (lang === "tr"
-                                    ? "Ağ ücretleri güvenlik sınırını aştığı için işlem başlatılamıyor."
-                                    : "The session cannot start because network fees exceed the safety threshold.")
-                                  : !feeStateCurrent
-                                    ? (lang === "tr"
-                                      ? "Güncel ağ ücretleri doğrulanamadı."
-                                      : "Current network fees could not be verified.")
-                                    : (lang === "tr"
-                                      ? "Ödeme uygunluğu henüz doğrulanmadı."
-                                      : "Payment eligibility has not yet been verified.")}
-                              </div>
-
-                              <small className="flopSimpleCostNote">
-                                {lang === "tr"
-                                  ? "Olası kurtarma işlemleri ve ek ücretler, ödeme onayından önce ayrı olarak açıklanır."
-                                  : "Potential recovery operations and additional fees are explained separately before payment approval."}
-                              </small>
-
-
-                            </div>
-
-                            <div
-                              className="flopQuoteFeedback"
-                              role="status"
-                              aria-live="polite"
-                            >
-                              {quoteBusy ? (
-                                <>
-                                  <span
-                                    className="flopQuoteSpinner"
-                                    aria-hidden="true"
-                                  />
-                                  <div>
-                                    <strong>
-                                      {lang === "tr"
-                                        ? "Güncel maliyet hesaplanıyor"
-                                        : "Calculating current quote"}
-                                      {" · "}{quoteElapsed}s
-                                    </strong>
-                                    <small>
-                                      {lang === "tr"
-                                        ? "İmzalı teklif ve ağ ücretleri sorgulanıyor."
-                                        : "Checking signed offers and network fees."}
-                                    </small>
-                                  </div>
-                                </>
-                              ) : (
-                                <strong>
-                                  {quote?.ok
-                                    ? (lang === "tr"
-                                      ? "Maliyet doğrulandı."
-                                      : "Quote verified.")
-                                    : quote?.status === "quote_busy"
-                                      ? (lang === "tr"
-                                        ? "Başka bir maliyet sorgusu devam ediyor. Tekrar deneyin."
-                                        : "Another quote is running. Please retry.")
-                                    : quote?.status === "wallet_required"
-                                      ? (lang === "tr"
-                                        ? "Önce cüzdan oluşturun veya yükleyin."
-                                        : "Create or import a wallet first.")
-                                    : quote?.status === "selected_offer_changed"
-                                      ? (lang === "tr"
-                                        ? "Seçilen teklif değişti. Yeniden hesaplayın."
-                                        : "Selected offer changed. Recalculate.")
-                                    : quote?.status === "miner_capacity_unavailable"
-                                      ? (lang === "tr"
-                                        ? "Miner kapasitesi şu anda dolu veya uygun değil. Listelenen maliyet tahminini inceleyebilirsiniz."
-                                        : "Miner capacity is currently full or incompatible. Listed cost estimates remain available.")
-                                    : quote?.status === "miner_capacity_unverified"
-                                      ? (lang === "tr"
-                                        ? "Miner kapasitesi doğrulanamadı. Ödeme kapalı."
-                                        : "Miner capacity could not be verified. Payment disabled.")
-                                    : quote?.status === "model_unmatched"
-                                      ? (lang === "tr"
-                                        ? "Model eşleşmesi doğrulanamadı."
-                                        : "Model matching could not be verified.")
-                                    : (lang === "tr"
-                                      ? "Güncel teklif veya ağ ücretleri doğrulanamadı."
-                                      : "Current offer or network fees could not be verified.")}
-                                </strong>
-                              )}
-                            </div>
-                            <small>
-                              {lang === "tr"
-                                ? "Ödeme kapalı."
-                                : "Payment disabled."}
-                            </small>
-
-                            <button
-                              type="button"
-                              className="flopSelectMiner"
-                              disabled={quoteBusy}
-                              onClick={() => {
-                                setQuote(null);
-                                setQuoteBusy(true);
-                                setSelectedMiner({ miner, offer });
-                                setQuoteAttempt(n => n + 1);
-                              }}
-                            >
-                              {lang === "tr"
-                                ? "Yeniden hesapla"
-                                : "Recalculate"}
-                            </button>
-
-                            <div className="flopPromptPanel">
-                              <label htmlFor="flopInferencePrompt">
-                                {lang === "tr"
-                                  ? "Modele gönderilecek mesaj"
-                                  : "Prompt"}
-                              </label>
-
-                              <textarea
-                                id="flopInferencePrompt"
-                                value={prompt}
-                                rows={4}
-                                placeholder={lang === "tr"
-                                  ? "Mesajınızı yazın..."
-                                  : "Enter your prompt..."}
-                                onChange={event => {
-                                  setPrompt(event.target.value);
-                                  setReviewOpen(false);
-                                }}
-                              />
-
-                              <div className="flopPromptMeta">
-                                <small>
-                                  {lang === "tr"
-                                    ? "Maksimum çıktı: 64 token"
-                                    : "Maximum output: 64 tokens"}
-                                </small>
-                                <small>
-                                  {lang === "tr"
-                                    ? "Kanal süresi: "
-                                    : "Channel duration: "}
-                                  {quote?.ok &&
-                                    Number.isSafeInteger(quote.durationSeconds) &&
-                                    Number(quote.durationSeconds) > 0
-                                    ? `${quote.durationSeconds} ${
-                                        lang === "tr" ? "saniye" : "seconds"
-                                      }`
-                                    : (lang === "tr"
-                                      ? "Doğrulama bekleniyor"
-                                      : "Verification pending")}
-                                </small>
-                              </div>
-
-                              <button
-                                type="button"
-                                className="flopReviewButton"
-                                disabled={
-                                  quoteBusy ||
-                                  quote?.ok !== true ||
-                                  !prompt.trim() ||
-                                  selectedMiner?.offer.minEscrowRaw !==
-                                    offer.minEscrowRaw
-                                }
-                                onClick={() => setReviewOpen(true)}
-                              >
-                                {lang === "tr"
-                                  ? "Ödeme detaylarını incele"
-                                  : "Review payment details"}
-                              </button>
-
-                              {reviewOpen &&
-                               quote?.ok &&
-                               !quoteBusy &&
-                               selectedMiner?.offer.minEscrowRaw ===
-                                 offer.minEscrowRaw && (
-                                <div className="flopPaymentReview">
-                                  <h3>
-                                    {lang === "tr"
-                                      ? "Ödeme incelemesi"
-                                      : "Payment review"}
-                                  </h3>
-
-                                  <small>{miner.endpoint}</small>
-                                  <strong>{quote.model}</strong>
-
-                                  <small>
-                                    {lang === "tr"
-                                      ? "Teminat"
-                                      : "Escrow"}
-                                  </small>
-                                  <strong>
-                                    {quoteFlop(quote.escrowRaw, true)}
-                                  </strong>
-
-                                  <small>
-                                    {lang === "tr"
-                                      ? "Kanal açılışı için onaylanacak ücret sınırı"
-                                      : "Approved opening fee limit"}
-                                  </small>
-                                  <strong>
-                                    {quoteFlop(quote.feeCapRaw, true)}
-                                  </strong>
-
-                                  <small>
-                                    {lang === "tr"
-                                      ? "Onaylanacak azami açılış maliyeti"
-                                      : "Maximum approved opening cost"}
-                                  </small>
-                                  <strong>
-                                    {quoteFlop(quote.maximumSpendRaw, true)}
-                                  </strong>
-
-                                  <small>Prompt</small>
-                                  <pre className="flopPromptPreview">
-                                    {prompt}
-                                  </pre>
-
-                                  {process.env.NODE_ENV === "test" && (
-                                    <label>
-                                      {lang === "tr" ? "Cüzdan şifresi" : "Wallet password"}
-                                      <input type="password" autoComplete="current-password" value={sessionPassword}
-                                        onChange={event => setSessionPassword(event.target.value)} />
-                                    </label>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    className="flopReviewButton"
-                                    disabled={process.env.NODE_ENV !== "test" || sessionBusy || !sessionPassword ||
-                                      !offer.pricing || quote.normalAffordable !== true || quote.capacityStatus !== "available"}
-                                    onClick={() => void runSelectedInference(offer)}
-                                  >
-                                    {lang === "tr"
-                                      ? "Onayla ve çalıştır"
-                                      : "Approve and run"}
-                                  </button>
-
-                                  {sessionReply && <pre className="flopPromptPreview">{sessionReply}</pre>}
-                                  {sessionError && <small role="alert">{sessionError}</small>}
-
-                                  <small>
-                                    {lang === "tr"
-                                      ? "Gerçek ödeme kapalı."
-                                      : "Real payments are disabled."}
-                                  </small>
-
-                                  <button
-                                    type="button"
-                                    className="flopSelectMiner"
-                                    onClick={() => setReviewOpen(false)}
-                                  >
-                                    {lang === "tr"
-                                      ? "Geri dön"
-                                      : "Go back"}
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
 
                     </Fragment>
                   );
